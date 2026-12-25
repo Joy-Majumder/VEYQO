@@ -73,6 +73,13 @@ Rust · Tokio · Axum · SQLite · TOML · Clap
 Early development. Features are added milestone by milestone and listed only
 after they are built, tested, and documented.
 
+## AI Usage
+
+VEYQO is built with help from AI coding tools. The project owner sets the
+direction, reviews each change, and approves what ships. AI-generated code is
+held to the same standard as any other code: it must be tested, documented,
+and reviewed.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
