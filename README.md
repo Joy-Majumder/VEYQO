@@ -1,25 +1,34 @@
 <div align="center">
 
-<img src="assets/logo/veyqo-logo.png" alt="VEYQO logo" width="160" />
+<img src="assets/logo/veyqo-logo.png" alt="VEYQO logo" width="150" />
 
-# VEYQO
+<h1>VEYQO</h1>
 
-**One owner. One AI boss. An entire workforce of agents.**
+<p><strong>One owner. One AI boss. An entire workforce of agents.</strong></p>
 
-A lightweight, local-first Rust control plane for coordinating AI agents.
+<p>A lightweight, local-first Rust control plane for coordinating AI agents.</p>
 
 </div>
 
 ---
 
-VEYQO is a local-first, Rust-powered control plane for coordinating AI agents.
-You give one objective to a **Boss** agent. The Boss plans the work, delegates
-subtasks to specialized AI employees, supervises execution, checks the results,
-and gives you one final report.
+## What is VEYQO?
+
+VEYQO is a control plane for AI agents. You give one objective to a **Boss**
+agent. The Boss plans the work, delegates subtasks to specialized AI employees,
+supervises execution, checks the results, and gives you one final report.
 
 VEYQO is not another model and not a chat wrapper. It is the layer that runs
-around agents: it manages tasks, dependencies, sessions, permissions, approvals,
-resources, events, and reports.
+around agents. It manages:
+
+| Area | What VEYQO controls |
+| --- | --- |
+| Planning | The Boss turns one objective into a task graph |
+| Workforce | Employees, roles, capabilities, and availability |
+| Execution | Agent sessions, processes, tools, and timeouts |
+| Governance | Permissions, approvals, limits, and audit trail |
+| Evidence | Events, verification checks, and final reports |
+| Storage | Runs, tasks, and history saved in SQLite on your machine |
 
 ## Why VEYQO
 
@@ -37,13 +46,13 @@ each agent says it did. VEYQO takes control of that coordination problem.
 - **Human authority.** You set objectives, policies, budgets, and limits. You
   approve, pause, cancel, and accept the work.
 - **Lightweight by design.** The core runs on an ordinary laptop. Hosted model
-  APIs are the default. No GPU, no Docker, no local model and no background
+  APIs are the default. No GPU, no Docker, no local model, and no background
   dashboard are required.
 - **Recoverable and observable.** State and events are stored. You can see what
   ran, why, and what evidence supports a completed task.
-- **CLI-first, remote-ready.** Use the terminal for everything. Optionally start a
-  secured web dashboard and monitor or control runs from your phone or another
-  computer while agents keep running on the host machine.
+- **CLI-first, remote-ready.** Use the terminal for everything. Optionally start
+  a secured web dashboard and monitor or control runs from your phone while
+  agents keep running on the host machine.
 
 ## How it works
 
@@ -72,6 +81,8 @@ flowchart TD
     Control --> DB
 ```
 
+### Execution flow
+
 1. You submit an objective.
 2. The Boss creates a plan and a task graph.
 3. The scheduler matches tasks to employees by capability and policy.
@@ -86,16 +97,23 @@ Individual developers and small technical teams who want one place to run
 multiple AI tools on real work: building features, reviewing repositories,
 researching approaches, fixing CI, and maintaining projects.
 
+## Technology
+
+| Layer | Choice |
+| --- | --- |
+| Language | Rust (edition 2024) |
+| Async runtime | Tokio |
+| HTTP API | Axum |
+| Storage | SQLite |
+| Configuration | TOML |
+| CLI | Clap |
+| Web dashboard | Lightweight responsive app, optional |
+
 ## Project status
 
 VEYQO is in early development. This repository contains the product blueprint
 and the first code foundations. Features are added milestone by milestone and
 are only listed as available after they are built and tested.
-
-## Technology
-
-Rust · Tokio · Axum · SQLite · TOML configuration · CLI with Clap · lightweight
-web dashboard (optional)
 
 ## License
 
@@ -117,6 +135,6 @@ All participants must follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 <img src="assets/logo/veyqo-icon-64.png" alt="" width="40" />
 
-**VEYQO** — One owner. One AI boss. An entire workforce of agents.
+<p><strong>VEYQO</strong> — One owner. One AI boss. An entire workforce of agents.</p>
 
 </div>
