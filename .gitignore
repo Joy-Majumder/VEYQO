@@ -2,3 +2,5 @@
 .env
 .env.*
 draft.md
+PROGRESS.md
+/target
