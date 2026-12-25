@@ -19,18 +19,18 @@ sessions, permissions, approvals, events, and reports.
 
 ## Features
 
-- **Agent-neutral.** Connect coding agents, custom agents, and model workflows
+- **Agent-neutral:** Connect coding agents, custom agents, and model workflows
   through adapters.
-- **Verified results.** Separate what the harness observed from what an agent
+- **Verified results:** Separate what the harness observed from what an agent
   claims.
-- **Policy-enforced autonomy.** The Boss plans freely; the harness enforces
+- **Policy-enforced autonomy:** The Boss plans freely; the harness enforces
   limits and waits for approval on sensitive actions.
-- **Human authority.** Set objectives, budgets, and policies. Approve, pause,
+- **Human authority:** Set objectives, budgets, and policies. Approve, pause,
   cancel, or accept work.
-- **Lightweight.** Runs on a laptop with hosted model APIs. No GPU or Docker.
-- **Auditable.** Stored state and events show what ran, why, and the evidence
+- **Lightweight:** Runs on a laptop with hosted model APIs. No GPU or Docker.
+- **Auditable:** Stored state and events show what ran, why, and the evidence
   behind each completed task.
-- **CLI-first.** Use the terminal for everything. Start the optional web
+- **CLI-first:** Use the terminal for everything. Start the optional web
   dashboard when you need remote control.
 
 ## Architecture
