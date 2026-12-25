@@ -9,7 +9,7 @@ report problems and the security rules the project follows.
 **Never report a security problem in a public issue, discussion, or pull
 request.**
 
-Send a private report to: **gopalmajumdarjoy@gmail.com**
+Send a private report to: **joy@paperfrogs.dev**
 
 Use the subject line `VEYQO SECURITY REPORT`. Include:
 

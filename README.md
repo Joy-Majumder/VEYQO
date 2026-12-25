@@ -47,20 +47,29 @@ each agent says it did. VEYQO takes control of that coordination problem.
 
 ## How it works
 
-```text
-Owner
-  |
-CLI / Web dashboard
-  |
-Boss agent  ──>  plans and delegates
-  |
-Task graph + scheduler
-  |
-AI employees (adapters: coding agents, custom agents, model workflows)
-  |
-Policy, approvals, audit, events, reports
-  |
-SQLite on your machine
+```mermaid
+flowchart TD
+    Owner(["Owner"])
+    UI["CLI / Web dashboard"]
+    Boss["Boss agent<br/>plans and delegates"]
+    Graph["Task graph + scheduler"]
+    Employees["AI employees"]
+    Adapters["Adapters<br/>coding agents · custom agents · model workflows"]
+    Control["Policy · approvals · audit"]
+    Records["Events · reports"]
+    DB[("SQLite on your machine")]
+
+    Owner --> UI
+    UI --> Boss
+    Boss --> Graph
+    Graph --> Employees
+    Employees --> Adapters
+    UI -. approve / cancel .-> Control
+    Control -. enforces .-> Graph
+    Employees --> Records
+    Graph --> Records
+    Records --> DB
+    Control --> DB
 ```
 
 1. You submit an objective.
@@ -87,20 +96,6 @@ are only listed as available after they are built and tested.
 
 Rust · Tokio · Axum · SQLite · TOML configuration · CLI with Clap · lightweight
 web dashboard (optional)
-
-## Repository layout
-
-```text
-assets/logo/           Brand logo and icon files
-crates/veyqo-core      Shared types, IDs, errors, interfaces
-crates/veyqo-cli       Terminal interface (binary: veyqo)
-adapters/              Model and agent adapter implementations
-apps/web/              Optional responsive web dashboard
-config/                Default configuration and policies
-docs/                  Architecture, security, and usage guides
-examples/              Sample projects
-tests/                 Integration tests and fixtures
-```
 
 ## License
 

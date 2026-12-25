@@ -31,7 +31,7 @@ applies to private contact with maintainers about the project.
 ## Reporting
 
 Report a violation privately to the maintainer:
-**gopalmajumdarjoy@gmail.com**
+**joy@paperfrogs.dev**
 
 Include what happened, where it happened, who was involved, and any links or
 screenshots. Reports are handled privately. Do not retaliate against a person
