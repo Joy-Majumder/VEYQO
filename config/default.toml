@@ -1,0 +1,56 @@
+# VEYQO default configuration.
+# Copy this file to veyqo.toml in your project and edit it.
+# Never put secrets here. Use environment variables for API keys and tokens.
+
+[project]
+name = "my-project"
+workspace = "./workspace"
+
+[boss]
+name = "boss"
+agent = "fake"          # Use "fake" until a real agent adapter is set up.
+# provider = "openai"
+# model = "configured-model"
+
+[workforce]
+autonomous_delegation = true
+max_employees = 4
+max_concurrent_agents = 1
+max_delegation_depth = 3
+
+[[employees]]
+id = "researcher"
+role = "researcher"
+agent = "fake"
+enabled = true
+
+[[employees]]
+id = "developer"
+role = "developer"
+agent = "fake"
+enabled = true
+
+[[employees]]
+id = "reviewer"
+role = "reviewer"
+agent = "fake"
+enabled = true
+
+[security]
+restrict_workspace_access = true
+redact_secrets = true
+require_approval_for_destructive_commands = true
+require_approval_for_deployment = true
+require_approval_for_external_network_access = true
+
+[resources]
+max_retries_per_task = 2
+task_timeout_seconds = 1800
+agent_idle_timeout_seconds = 300
+enable_parallel_execution = false
+
+[server]
+enabled = false
+bind_address = "127.0.0.1"
+port = 7331
+remote_access = "disabled"
