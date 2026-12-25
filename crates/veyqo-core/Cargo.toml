@@ -1,0 +1,8 @@
+[package]
+name = "veyqo-core"
+description = "Shared types, IDs, errors, and interfaces for VEYQO"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

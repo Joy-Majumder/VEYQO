@@ -1,0 +1,13 @@
+[package]
+name = "veyqo-cli"
+description = "Terminal interface for the VEYQO harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "veyqo"
+path = "src/main.rs"
+
+[dependencies]
+veyqo-core.workspace = true
