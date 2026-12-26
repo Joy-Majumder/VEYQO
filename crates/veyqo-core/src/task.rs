@@ -127,14 +127,17 @@ mod tests {
         assert!(task.started_at.is_some());
         assert!(task.finished_at.is_none());
 
-        task.transition_to(TaskStatus::Completed).expect("completed");
+        task.transition_to(TaskStatus::Completed)
+            .expect("completed");
         assert!(task.finished_at.is_some());
     }
 
     #[test]
     fn invalid_transition_returns_error() {
         let mut task = Task::new(RunId::new(), "Build", "Build the app");
-        let err = task.transition_to(TaskStatus::Completed).expect_err("rejected");
+        let err = task
+            .transition_to(TaskStatus::Completed)
+            .expect_err("rejected");
         assert!(matches!(err, HarnessError::InvalidTransition { .. }));
         assert_eq!(task.status, TaskStatus::Created);
     }

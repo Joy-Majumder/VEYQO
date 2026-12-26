@@ -9,3 +9,4 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 veyqo-core = { path = "crates/veyqo-core" }
+veyqo-storage = { path = "crates/veyqo-storage" }

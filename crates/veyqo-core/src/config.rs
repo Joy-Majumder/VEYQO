@@ -463,22 +463,17 @@ remote_access = "disabled"
 
     #[test]
     fn concurrency_above_employee_count_is_rejected() {
-        let err = Config::from_toml_str(
-            "[workforce]\nmax_employees = 2\nmax_concurrent_agents = 4\n",
-        )
-        .expect_err("rejected");
+        let err =
+            Config::from_toml_str("[workforce]\nmax_employees = 2\nmax_concurrent_agents = 4\n")
+                .expect_err("rejected");
         assert!(matches!(err, HarnessError::Config(_)));
     }
 
     #[test]
     fn zero_and_excessive_timeouts_are_rejected() {
         assert!(Config::from_toml_str("[resources]\ntask_timeout_seconds = 0\n").is_err());
-        assert!(
-            Config::from_toml_str("[resources]\nagent_idle_timeout_seconds = 0\n").is_err()
-        );
-        assert!(
-            Config::from_toml_str("[resources]\ntask_timeout_seconds = 100000\n").is_err()
-        );
+        assert!(Config::from_toml_str("[resources]\nagent_idle_timeout_seconds = 0\n").is_err());
+        assert!(Config::from_toml_str("[resources]\ntask_timeout_seconds = 100000\n").is_err());
     }
 
     #[test]
@@ -555,8 +550,7 @@ agent = "fake"
 
     #[test]
     fn shipped_default_config_is_valid() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../config/default.toml");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/default.toml");
         let config = Config::load(&path).expect("config/default.toml is valid");
         assert_eq!(config.workforce.max_concurrent_agents, 1);
         assert_eq!(config.employees.len(), 3);

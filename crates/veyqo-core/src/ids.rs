@@ -70,6 +70,10 @@ define_id!(
     /// Identifier of an agent execution session.
     SessionId
 );
+define_id!(
+    /// Identifier of a recorded execution event.
+    EventId
+);
 
 #[cfg(test)]
 mod tests {

@@ -61,10 +61,7 @@ impl TaskStatus {
         match self {
             Created => matches!(next, Queued | Cancelled),
             Queued => matches!(next, Running | Cancelled),
-            Running => matches!(
-                next,
-                Completed | Failed | WaitingForApproval | Cancelled
-            ),
+            Running => matches!(next, Completed | Failed | WaitingForApproval | Cancelled),
             WaitingForApproval => matches!(next, Running | Failed | Cancelled),
             Failed => matches!(next, Retrying | Cancelled),
             Retrying => matches!(next, Queued | Cancelled),

@@ -3,7 +3,9 @@
 pub mod config;
 pub mod employee;
 pub mod error;
+pub mod event;
 pub mod ids;
+pub mod run;
 pub mod session;
 pub mod status;
 pub mod task;
@@ -14,7 +16,9 @@ pub use config::{
 };
 pub use employee::{Availability, Employee};
 pub use error::HarnessError;
-pub use ids::{EmployeeId, RunId, SessionId, TaskId};
+pub use event::Event;
+pub use ids::{EmployeeId, EventId, RunId, SessionId, TaskId};
+pub use run::Run;
 pub use session::AgentSession;
 pub use status::{RunStatus, TaskStatus};
 pub use task::Task;
