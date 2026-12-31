@@ -72,6 +72,7 @@ cargo build --release
 ./target/release/veyqo doctor        # check config, database, and adapters
 ./target/release/veyqo run "Build a small TODO CLI in Rust"
 ./target/release/veyqo report        # claims, evidence, unresolved items
+./target/release/veyqo tui           # open the live dashboard
 ```
 
 Run state, events, and reports live in `.veyqo/veyqo.db` next to `veyqo.toml`.
@@ -85,6 +86,7 @@ Common commands:
 | `veyqo config check` | Validate a config file |
 | `veyqo run [OBJECTIVE] [--file FILE]` | Plan and run an objective |
 | `veyqo status` | Show the latest run at a glance |
+| `veyqo tui` | Open the live terminal dashboard |
 | `veyqo task create/list/inspect` | Manage tasks by hand |
 | `veyqo team list/add` | List or add employees in `veyqo.toml` |
 | `veyqo runs list/inspect/resume` | List, inspect, or continue runs |
@@ -92,6 +94,38 @@ Common commands:
 | `veyqo report [RUN_ID]` | Print the execution report |
 | `veyqo approve <TASK_ID>` / `reject <TASK_ID>` | Decide tasks that wait for approval |
 | `veyqo stop <RUN_ID>` | Cancel a run and its unfinished tasks |
+
+## Terminal UI
+
+`veyqo tui` opens a dashboard with three views: **Overview** (run state and
+items that need you), **Tasks** (each task with its claim, observed result, and
+evidence), and **Events** (the event log). The dashboard needs an interactive
+terminal of at least **72 × 20** characters. Below that size it shows a
+minimum-size message.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` or `k` `j` | Select a run or task, or scroll the content |
+| `Tab` | Switch focus between the run list and the content |
+| `←` `→` or `h` `l` | Previous or next view |
+| `1` `2` `3` | Jump to Overview, Tasks, or Events |
+| `a` | Approve the selected task that waits for approval |
+| `x` | Reject the selected task (asks for confirmation with `y` / `n`) |
+| `r` | Refresh now (data also refreshes every 2 seconds) |
+| `PageUp` `PageDown` | Scroll a page |
+| `Esc` | Return focus to the run list |
+| `q` or `Ctrl+C` | Quit and restore the terminal |
+
+Approve and reject run the agents in a background worker, so the dashboard
+stays responsive. The terminal is restored on normal exit, errors, and
+panics. Mouse input is not supported. Right-to-left text depends on your
+terminal emulator.
+
+All other commands print plain, script-friendly output when stdout is not a
+terminal. On a terminal they use a small color palette and symbols; color is
+never the only signal. Set `--no-color`, `NO_COLOR`, or `TERM=dumb` to turn
+color off. `veyqo tui` refuses to start on a non-terminal stdout or with
+`TERM=dumb` and points to `veyqo status`, `veyqo runs list`, and `veyqo report`.
 
 ## Connect an agent
 
@@ -137,13 +171,14 @@ commands = ["cargo test"]
 
 ## Technology
 
-Rust · Tokio · SQLite · TOML · Clap · reqwest
+Rust · Tokio · SQLite · TOML · Clap · reqwest · Ratatui · Crossterm
 
 ## Status
 
 Early development. The CLI harness runs end to end: planning, scheduling,
-agent adapters, approvals, retries, verification commands, events, and
-reports. The optional web dashboard is not built yet.
+agent adapters, approvals, retries, verification commands, events, reports,
+and an interactive terminal dashboard. The optional web dashboard is not built
+yet.
 
 ## AI Usage
 

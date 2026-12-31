@@ -1,0 +1,983 @@
+//! Pure rendering for the dashboard. Rendering reads [`App`] and never
+//! changes state or does I/O.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Wrap,
+};
+
+use veyqo_core::{RunStatus, Task, TaskStatus};
+
+use crate::output::{event_tone, run_symbol, run_tone, task_symbol, task_tone};
+use crate::theme::{Theme, Tone, pad, text_width, truncate, wrap};
+
+use super::app::{App, Confirm, Focus, MIN_HEIGHT, MIN_WIDTH, View};
+
+fn style(tone: Tone, theme: &Theme) -> Style {
+    let color = theme.color_enabled();
+    match tone {
+        Tone::Base => Style::default(),
+        Tone::Muted => Style::default().add_modifier(Modifier::DIM),
+        Tone::Bold => Style::default().add_modifier(Modifier::BOLD),
+        Tone::Accent => {
+            let base = Style::default().add_modifier(Modifier::BOLD);
+            if color { base.fg(Color::Cyan) } else { base }
+        }
+        Tone::Success => {
+            if color {
+                Style::default().fg(Color::Green)
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            }
+        }
+        Tone::Warning => {
+            if color {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            }
+        }
+        Tone::Error => {
+            if color {
+                Style::default().fg(Color::Red)
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            }
+        }
+    }
+}
+
+fn span(text: impl Into<String>, tone: Tone, theme: &Theme) -> Span<'static> {
+    Span::styled(text.into(), style(tone, theme))
+}
+
+fn body_areas(body: Rect) -> (Rect, Rect) {
+    let sidebar_width = (body.width / 3).clamp(24, 34);
+    let [sidebar, content] =
+        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(0)]).areas(body);
+    (sidebar, content)
+}
+
+fn content_block<'a>(app: &App, theme: &Theme) -> Block<'a> {
+    let border_tone = if app.focus == Focus::Content {
+        Tone::Accent
+    } else {
+        Tone::Muted
+    };
+    let mut spans = Vec::new();
+    for (index, view) in View::ALL.iter().enumerate() {
+        if index > 0 {
+            spans.push(span(" · ", Tone::Muted, theme));
+        }
+        let active = *view == app.view;
+        let text = format!(" {} ", view.title());
+        if active {
+            spans.push(span(text, Tone::Accent, theme));
+        } else {
+            spans.push(span(text, Tone::Muted, theme));
+        }
+    }
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(style(border_tone, theme))
+        .title(Line::from(spans))
+        .padding(Padding::horizontal(1))
+}
+
+fn content_inner(area: Rect, app: &App, theme: &Theme) -> Option<Rect> {
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        return None;
+    }
+    let body = Rect {
+        x: area.x,
+        y: area.y + 1,
+        width: area.width,
+        height: area.height.saturating_sub(2),
+    };
+    let (_, content) = body_areas(body);
+    Some(content_block(app, theme).inner(content))
+}
+
+/// Maximum scroll offset for the active view at this terminal size.
+pub fn max_scroll(area: Rect, app: &App, theme: &Theme) -> usize {
+    let Some(inner) = content_inner(area, app, theme) else {
+        return 0;
+    };
+    let width = inner.width as usize;
+    let height = inner.height as usize;
+    match app.view {
+        View::Overview => overview_lines(app, width, theme)
+            .len()
+            .saturating_sub(height),
+        View::Events => events_lines(app, width, theme).len().saturating_sub(height),
+        View::Tasks => 0,
+    }
+}
+
+/// Draw the whole dashboard into the frame.
+pub fn draw(frame: &mut Frame, app: &App, theme: &Theme) {
+    let area = frame.area();
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        draw_too_small(frame, area, theme);
+        return;
+    }
+
+    let [header, body, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    draw_header(frame, header, app, theme);
+    let (sidebar, content) = body_areas(body);
+    draw_sidebar(frame, sidebar, app, theme);
+    draw_content(frame, content, app, theme);
+    draw_footer(frame, footer, app, theme);
+
+    if let Some(confirm) = &app.confirm {
+        draw_confirm(frame, area, confirm, theme);
+    }
+}
+
+fn draw_too_small(frame: &mut Frame, area: Rect, theme: &Theme) {
+    let lines = vec![
+        Line::from(span("Terminal too small", Tone::Bold, theme)),
+        Line::default(),
+        Line::from(span(
+            format!("Minimum size: {MIN_WIDTH} × {MIN_HEIGHT}"),
+            Tone::Muted,
+            theme,
+        )),
+        Line::from(span(
+            format!("Current size: {} × {}", area.width, area.height),
+            Tone::Muted,
+            theme,
+        )),
+    ];
+    let paragraph = Paragraph::new(lines)
+        .alignment(ratatui::layout::Alignment::Center)
+        .wrap(Wrap { trim: true });
+    frame.render_widget(paragraph, area);
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let width = area.width as usize;
+    let prefix = " VEYQO · ";
+    let right_plain = if let Some(busy) = &app.busy {
+        format!("● {busy} ")
+    } else if let Some(status) = &app.status {
+        format!("{status} ")
+    } else {
+        format!("v{} ", app.version)
+    };
+    let right_width = text_width(&right_plain);
+    let project_width = width
+        .saturating_sub(text_width(prefix) + right_width + 1)
+        .min(text_width(&app.project_name));
+    let project = truncate(&app.project_name, project_width);
+    let gap = width
+        .saturating_sub(text_width(prefix) + text_width(&project) + right_width)
+        .max(1);
+
+    let mut spans = Vec::new();
+    spans.push(span(" VEYQO", Tone::Accent, theme));
+    spans.push(span(format!(" · {project}"), Tone::Muted, theme));
+    spans.push(span(" ".repeat(gap), Tone::Base, theme));
+    if let Some(busy) = &app.busy {
+        spans.push(span(
+            format!("● {}", truncate(busy, width.saturating_sub(4))),
+            Tone::Warning,
+            theme,
+        ));
+        spans.push(span(" ", Tone::Base, theme));
+    } else if let Some(status) = &app.status {
+        spans.push(span(
+            format!("{} ", truncate(status, width.saturating_sub(4))),
+            Tone::Base,
+            theme,
+        ));
+    } else {
+        spans.push(span(format!("v{} ", app.version), Tone::Muted, theme));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let border_tone = if app.focus == Focus::Runs {
+        Tone::Accent
+    } else {
+        Tone::Muted
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(style(border_tone, theme))
+        .title(span(" Runs ", Tone::Bold, theme))
+        .padding(Padding::horizontal(1));
+
+    if app.runs.is_empty() {
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let lines = vec![
+            Line::default(),
+            Line::from(span("No runs yet", Tone::Bold, theme)),
+            Line::default(),
+            Line::from(span("Start one with:", Tone::Muted, theme)),
+            Line::from(span("veyqo run \"…\"", Tone::Accent, theme)),
+        ];
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+        return;
+    }
+
+    let width = area.width.saturating_sub(4) as usize;
+    let unicode = theme.unicode_enabled();
+    let items: Vec<ListItem> = app
+        .runs
+        .iter()
+        .enumerate()
+        .map(|(index, run)| {
+            let selected = index == app.selected_run;
+            let marker = if selected {
+                if unicode { "▸ " } else { "> " }
+            } else {
+                "  "
+            };
+            let marker_tone = if selected {
+                if app.focus == Focus::Runs {
+                    Tone::Accent
+                } else {
+                    Tone::Bold
+                }
+            } else {
+                Tone::Base
+            };
+            let objective = truncate(
+                &run.objective
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                width.saturating_sub(4),
+            );
+            let title_tone = if selected { Tone::Bold } else { Tone::Base };
+            let mut lines = vec![
+                Line::from(vec![
+                    span(marker, marker_tone, theme),
+                    span(
+                        format!("{} ", run_symbol(run.status, unicode)),
+                        run_tone(run.status),
+                        theme,
+                    ),
+                    span(objective, title_tone, theme),
+                ]),
+                Line::from(vec![
+                    span("  ", Tone::Base, theme),
+                    span(run.status.as_str(), run_tone(run.status), theme),
+                    span(
+                        format!(
+                            " · {}",
+                            truncate(&run.id.to_string(), width.saturating_sub(12))
+                        ),
+                        Tone::Muted,
+                        theme,
+                    ),
+                ]),
+                Line::default(),
+            ];
+            if index + 1 == app.runs.len() {
+                lines.pop();
+            }
+            ListItem::new(lines)
+        })
+        .collect();
+
+    let mut state = ListState::default().with_selected(Some(app.selected_run));
+    let list = List::new(items).block(
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(style(border_tone, theme))
+            .title(span(" Runs ", Tone::Bold, theme))
+            .padding(Padding::horizontal(1)),
+    );
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_content(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let block = content_block(app, theme);
+    let width = area.width.saturating_sub(4) as usize;
+    let unicode = theme.unicode_enabled();
+
+    match app.view {
+        View::Overview => {
+            let lines = if app.selected_run().is_some() {
+                overview_lines(app, width, theme)
+            } else {
+                vec![
+                    Line::default(),
+                    Line::from(span("No runs yet", Tone::Bold, theme)),
+                    Line::default(),
+                    Line::from(span("Start a run from a terminal:", Tone::Muted, theme)),
+                    Line::from(span("  veyqo run \"your objective\"", Tone::Accent, theme)),
+                    Line::default(),
+                    Line::from(span("Then press r to refresh.", Tone::Muted, theme)),
+                ]
+            };
+            let paragraph = Paragraph::new(lines)
+                .block(block)
+                .scroll((app.scroll as u16, 0));
+            frame.render_widget(paragraph, area);
+        }
+        View::Events => {
+            let lines = events_lines(app, width, theme);
+            let paragraph = if lines.is_empty() {
+                Paragraph::new(vec![
+                    Line::default(),
+                    Line::from(span(
+                        "No events recorded for this run yet.",
+                        Tone::Muted,
+                        theme,
+                    )),
+                ])
+            } else {
+                Paragraph::new(lines).scroll((app.scroll as u16, 0))
+            };
+            frame.render_widget(paragraph.block(block), area);
+        }
+        View::Tasks => {
+            if app.tasks.is_empty() {
+                let lines = vec![
+                    Line::default(),
+                    Line::from(span("No tasks in this run yet.", Tone::Muted, theme)),
+                ];
+                frame.render_widget(Paragraph::new(lines).block(block), area);
+                return;
+            }
+            let items = task_items(app, width, theme, unicode);
+            let mut state = ListState::default().with_selected(Some(app.selected_task));
+            let list = List::new(items).block(block);
+            frame.render_stateful_widget(list, area, &mut state);
+        }
+    }
+}
+
+fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
+    let Some(run) = app.selected_run() else {
+        return Vec::new();
+    };
+    let unicode = theme.unicode_enabled();
+    let value_width = width.saturating_sub(11).max(10);
+    let mut lines: Vec<Line<'a>> = Vec::new();
+
+    let kv = |label: &str, value: Vec<Span<'a>>| {
+        let mut spans = vec![span(pad(label, 10), Tone::Muted, theme)];
+        spans.extend(value);
+        Line::from(spans)
+    };
+
+    lines.push(kv(
+        "Config",
+        vec![span(app.config_path.clone(), Tone::Muted, theme)],
+    ));
+    lines.push(kv(
+        "Database",
+        vec![span(app.db_path.clone(), Tone::Muted, theme)],
+    ));
+    lines.push(Line::default());
+    lines.push(kv("Run", vec![span(run.id.to_string(), Tone::Base, theme)]));
+    for (index, part) in wrap(&run.objective, value_width).iter().enumerate() {
+        if index == 0 {
+            lines.push(kv("Objective", vec![span(part.clone(), Tone::Bold, theme)]));
+        } else {
+            lines.push(Line::from(vec![
+                span(" ".repeat(10), Tone::Base, theme),
+                span(part.clone(), Tone::Bold, theme),
+            ]));
+        }
+    }
+    lines.push(kv(
+        "Status",
+        vec![span(
+            format!(
+                "{} {}",
+                run_symbol(run.status, unicode),
+                run.status.as_str()
+            ),
+            run_tone(run.status),
+            theme,
+        )],
+    ));
+    lines.push(kv(
+        "Created",
+        vec![span(
+            run.created_at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            Tone::Muted,
+            theme,
+        )],
+    ));
+    if let Some(started) = run.started_at {
+        lines.push(kv(
+            "Started",
+            vec![span(
+                started.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+                Tone::Muted,
+                theme,
+            )],
+        ));
+    }
+    if let Some(finished) = run.finished_at {
+        lines.push(kv(
+            "Finished",
+            vec![span(
+                finished.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+                Tone::Muted,
+                theme,
+            )],
+        ));
+    }
+    if let Some(error) = &run.error {
+        for (index, part) in wrap(error, value_width).iter().enumerate() {
+            if index == 0 {
+                lines.push(kv("Error", vec![span(part.clone(), Tone::Error, theme)]));
+            } else {
+                lines.push(Line::from(vec![
+                    span(" ".repeat(10), Tone::Base, theme),
+                    span(part.clone(), Tone::Error, theme),
+                ]));
+            }
+        }
+    }
+
+    lines.push(Line::default());
+    let count = |status: TaskStatus| {
+        app.tasks
+            .iter()
+            .filter(|task| task.status == status)
+            .count()
+    };
+    let mut parts = vec![format!("{} total", app.tasks.len())];
+    for (status, value) in [
+        (TaskStatus::Completed, count(TaskStatus::Completed)),
+        (TaskStatus::Failed, count(TaskStatus::Failed)),
+        (
+            TaskStatus::WaitingForApproval,
+            count(TaskStatus::WaitingForApproval),
+        ),
+        (TaskStatus::Running, count(TaskStatus::Running)),
+        (TaskStatus::Queued, count(TaskStatus::Queued)),
+        (TaskStatus::Cancelled, count(TaskStatus::Cancelled)),
+    ] {
+        if value > 0 {
+            parts.push(format!("{value} {}", status.as_str()));
+        }
+    }
+    lines.push(kv(
+        "Tasks",
+        vec![span(parts.join(" · "), Tone::Base, theme)],
+    ));
+    lines.push(kv(
+        "Events",
+        vec![span(app.events.len().to_string(), Tone::Base, theme)],
+    ));
+
+    if app.tasks.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::from(span(
+            "No tasks in this run yet.",
+            Tone::Muted,
+            theme,
+        )));
+    }
+
+    let waiting: Vec<&Task> = app
+        .tasks
+        .iter()
+        .filter(|task| task.status == TaskStatus::WaitingForApproval)
+        .collect();
+    if !waiting.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::from(span("WAITING FOR APPROVAL", Tone::Bold, theme)));
+        for task in waiting {
+            let wrapped = wrap(&task.title, width.saturating_sub(4).max(10));
+            for (index, part) in wrapped.iter().enumerate() {
+                if index == 0 {
+                    lines.push(Line::from(vec![
+                        span("! ", Tone::Warning, theme),
+                        span(part.clone(), Tone::Bold, theme),
+                    ]));
+                } else {
+                    lines.push(Line::from(vec![
+                        span("  ", Tone::Base, theme),
+                        span(part.clone(), Tone::Bold, theme),
+                    ]));
+                }
+            }
+            lines.push(Line::from(vec![
+                span("  ", Tone::Base, theme),
+                span("Press ", Tone::Muted, theme),
+                span("a", Tone::Accent, theme),
+                span(" to approve, ", Tone::Muted, theme),
+                span("x", Tone::Accent, theme),
+                span(" to reject.", Tone::Muted, theme),
+            ]));
+        }
+    }
+
+    let unresolved: Vec<&Task> = app
+        .tasks
+        .iter()
+        .filter(|task| task.status == TaskStatus::Failed || task.status == TaskStatus::Cancelled)
+        .collect();
+    if !unresolved.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::from(span("UNRESOLVED", Tone::Bold, theme)));
+        for task in unresolved {
+            let detail = task.error.as_deref().unwrap_or("no error recorded");
+            let tone = if task.status == TaskStatus::Failed {
+                Tone::Error
+            } else {
+                Tone::Muted
+            };
+            let text = format!("- {}: {}", task.title, detail);
+            for (index, part) in wrap(&text, width.saturating_sub(2).max(10))
+                .iter()
+                .enumerate()
+            {
+                if index == 0 {
+                    lines.push(Line::from(span(part.clone(), tone, theme)));
+                } else {
+                    lines.push(Line::from(vec![
+                        span("  ", Tone::Base, theme),
+                        span(part.clone(), tone, theme),
+                    ]));
+                }
+            }
+        }
+    }
+
+    if run.status == RunStatus::Running {
+        lines.push(Line::default());
+        lines.push(Line::from(span(
+            "Run is running. Press r to refresh, or check Events.",
+            Tone::Muted,
+            theme,
+        )));
+    }
+    lines
+}
+
+fn events_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
+    if app.selected_run().is_none() {
+        return Vec::new();
+    }
+    let mut lines = Vec::with_capacity(app.events.len());
+    for event in &app.events {
+        let time = event.created_at.format("%H:%M:%S").to_string();
+        let kind = pad(&event.kind, 22);
+        let task = event
+            .task_id
+            .map(|id| id.to_string().chars().take(8).collect::<String>())
+            .unwrap_or_default();
+        let prefix_plain = format!("{time} {kind} {task} ");
+        let used = text_width(&prefix_plain);
+        let data = event
+            .data
+            .as_deref()
+            .map(|data| {
+                let cleaned = data.split_whitespace().collect::<Vec<_>>().join(" ");
+                truncate(&cleaned, width.saturating_sub(used).max(4))
+            })
+            .unwrap_or_default();
+
+        let mut spans = vec![
+            span(time, Tone::Muted, theme),
+            span(" ", Tone::Base, theme),
+            span(kind, event_tone(&event.kind), theme),
+            span(" ", Tone::Base, theme),
+        ];
+        if event.task_id.is_some() {
+            spans.push(span(task, Tone::Muted, theme));
+            spans.push(span(" ", Tone::Base, theme));
+        }
+        if !data.is_empty() {
+            spans.push(span(data, Tone::Muted, theme));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<ListItem<'a>> {
+    let content_width = width.saturating_sub(4).max(10);
+    app.tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| {
+            let selected = index == app.selected_task;
+            let marker = if selected {
+                if unicode { "▸ " } else { "> " }
+            } else {
+                "  "
+            };
+            let marker_tone = if selected && app.focus == Focus::Content {
+                Tone::Accent
+            } else if selected {
+                Tone::Bold
+            } else {
+                Tone::Base
+            };
+            let title_tone = if selected { Tone::Bold } else { Tone::Base };
+            let tone = task_tone(task.status);
+            let mut lines = vec![
+                Line::from(vec![
+                    span(marker, marker_tone, theme),
+                    span(
+                        format!("{} ", task_symbol(task.status, unicode)),
+                        tone,
+                        theme,
+                    ),
+                    span(
+                        truncate(
+                            &task.title.split_whitespace().collect::<Vec<_>>().join(" "),
+                            width.saturating_sub(5),
+                        ),
+                        title_tone,
+                        theme,
+                    ),
+                ]),
+                Line::from(vec![
+                    span("    ", Tone::Base, theme),
+                    span(task.status.as_str(), tone, theme),
+                    span(
+                        format!(
+                            " {}",
+                            truncate(
+                                &format!(
+                                    "· priority {} · failed attempts {}",
+                                    task.priority, task.retry_count
+                                ),
+                                content_width.saturating_sub(text_width(task.status.as_str()) + 1),
+                            )
+                        ),
+                        Tone::Muted,
+                        theme,
+                    ),
+                ]),
+            ];
+            if let Some(claim) = &task.agent_reported_result {
+                lines.push(Line::from(vec![
+                    span("    Agent claim: ", Tone::Muted, theme),
+                    span(
+                        truncate(
+                            &claim.split_whitespace().collect::<Vec<_>>().join(" "),
+                            content_width.saturating_sub(13),
+                        ),
+                        Tone::Base,
+                        theme,
+                    ),
+                ]));
+            }
+            if let Some(observed) = &task.harness_observed_result {
+                lines.push(Line::from(vec![
+                    span("    Observed: ", Tone::Muted, theme),
+                    span(
+                        truncate(
+                            &observed.split_whitespace().collect::<Vec<_>>().join(" "),
+                            content_width.saturating_sub(10),
+                        ),
+                        Tone::Base,
+                        theme,
+                    ),
+                ]));
+            }
+            if !task.verification_evidence.is_empty() {
+                let evidence = task.verification_evidence.join(" ; ");
+                lines.push(Line::from(vec![
+                    span("    Evidence: ", Tone::Muted, theme),
+                    span(
+                        truncate(&evidence, content_width.saturating_sub(10)),
+                        Tone::Muted,
+                        theme,
+                    ),
+                ]));
+            }
+            if let Some(error) = &task.error {
+                lines.push(Line::from(vec![
+                    span("    Error: ", Tone::Muted, theme),
+                    span(
+                        truncate(
+                            &error.split_whitespace().collect::<Vec<_>>().join(" "),
+                            content_width.saturating_sub(7),
+                        ),
+                        Tone::Error,
+                        theme,
+                    ),
+                ]));
+            }
+            if task.status == TaskStatus::WaitingForApproval {
+                lines.push(Line::from(vec![
+                    span("    ", Tone::Base, theme),
+                    span("Press ", Tone::Muted, theme),
+                    span("a", Tone::Accent, theme),
+                    span(" to approve or ", Tone::Muted, theme),
+                    span("x", Tone::Accent, theme),
+                    span(" to reject.", Tone::Muted, theme),
+                ]));
+            }
+            if index + 1 < app.tasks.len() {
+                lines.push(Line::default());
+            }
+            ListItem::new(lines)
+        })
+        .collect()
+}
+
+fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let hints: Vec<(&str, &str)> = if app.confirm.is_some() {
+        vec![("y", "reject"), ("n", "cancel"), ("q", "quit")]
+    } else {
+        match app.focus {
+            Focus::Runs => vec![
+                ("↑↓", "select run"),
+                ("Tab", "content"),
+                ("1-3", "view"),
+                ("a", "approve"),
+                ("x", "reject"),
+                ("r", "refresh"),
+                ("q", "quit"),
+            ],
+            Focus::Content => match app.view {
+                View::Tasks => vec![
+                    ("↑↓", "select task"),
+                    ("Tab", "runs"),
+                    ("1-3", "view"),
+                    ("a", "approve"),
+                    ("x", "reject"),
+                    ("r", "refresh"),
+                    ("q", "quit"),
+                ],
+                View::Overview | View::Events => vec![
+                    ("↑↓", "scroll"),
+                    ("Tab", "runs"),
+                    ("1-3", "view"),
+                    ("a", "approve"),
+                    ("x", "reject"),
+                    ("r", "refresh"),
+                    ("q", "quit"),
+                ],
+            },
+        }
+    };
+    let mut spans = vec![span(" ", Tone::Base, theme)];
+    for (index, (key, label)) in hints.iter().enumerate() {
+        if index > 0 {
+            spans.push(span("  ", Tone::Base, theme));
+        }
+        spans.push(span(*key, Tone::Accent, theme));
+        spans.push(span(format!(" {label}"), Tone::Muted, theme));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_confirm(frame: &mut Frame, area: Rect, confirm: &Confirm, theme: &Theme) {
+    let modal_width = 56.min(area.width.saturating_sub(4)).max(24);
+    let inner_width = modal_width.saturating_sub(6) as usize;
+    let mut lines: Vec<Line> = Vec::new();
+    for part in wrap(&format!("Reject task {:?}?", confirm.title), inner_width) {
+        lines.push(Line::from(span(part, Tone::Bold, theme)));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(span(
+        "This fails the task and its run.",
+        Tone::Warning,
+        theme,
+    )));
+    lines.push(Line::default());
+    lines.push(Line::from(vec![
+        span("[y]", Tone::Accent, theme),
+        span(" Reject    ", Tone::Base, theme),
+        span("[n]", Tone::Accent, theme),
+        span(" Cancel", Tone::Base, theme),
+    ]));
+    let modal_height = (lines.len() as u16 + 2).min(area.height);
+    let x = area.x + area.width.saturating_sub(modal_width) / 2;
+    let y = area.y + area.height.saturating_sub(modal_height) / 2;
+    let modal = Rect::new(x, y, modal_width, modal_height);
+    frame.render_widget(Clear, modal);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(style(Tone::Warning, theme))
+        .title(span(" Reject task ", Tone::Bold, theme))
+        .padding(Padding::horizontal(1));
+    frame.render_widget(Paragraph::new(lines).block(block), modal);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use veyqo_core::{Event, Run};
+
+    use crate::tui::app::{Action, App, View};
+
+    fn buffer_text(app: &App, width: u16, height: u16) -> String {
+        let theme = Theme::plain();
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal
+            .draw(|frame| draw(frame, app, &theme))
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        let area = buffer.area;
+        let mut out = String::new();
+        for y in area.y..area.y + area.height {
+            let mut line = String::new();
+            for x in area.x..area.x + area.width {
+                line.push_str(buffer[(x, y)].symbol());
+            }
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+        out
+    }
+
+    fn sample_app() -> App {
+        let mut app = App::new("demo-project", "veyqo.toml", ".veyqo/veyqo.db");
+        let mut run = Run::new("Build an auth system");
+        run.transition_to(RunStatus::Running).expect("running");
+        run.transition_to(RunStatus::WaitingForApproval)
+            .expect("waiting");
+        let mut work = Task::new(run.id, "Work: auth", "Build it");
+        work.transition_to(TaskStatus::Queued).expect("queued");
+        work.transition_to(TaskStatus::Running).expect("running");
+        work.agent_reported_result = Some("Implemented login and tests".to_owned());
+        work.harness_observed_result =
+            Some("agent process exited with code 0; verification: 1/1 passed".to_owned());
+        work.verification_evidence
+            .push("$ cargo test -> exit 0: ok".to_owned());
+        work.transition_to(TaskStatus::Completed)
+            .expect("completed");
+
+        let mut deploy = Task::new(run.id, "Deploy v1", "Ship the release");
+        deploy.requires_approval = true;
+        deploy.priority = 1;
+        deploy.transition_to(TaskStatus::Queued).expect("queued");
+        deploy.transition_to(TaskStatus::Running).expect("running");
+        deploy
+            .transition_to(TaskStatus::WaitingForApproval)
+            .expect("waiting");
+
+        let run_id = run.id;
+        app.set_runs(vec![run]);
+        app.set_details(vec![work, deploy], vec![Event::new(run_id, "run_created")]);
+        app
+    }
+
+    #[test]
+    fn empty_dashboard_shows_an_empty_state_and_hints() {
+        let app = App::new("demo-project", "veyqo.toml", ".veyqo/veyqo.db");
+        let text = buffer_text(&app, 100, 30);
+        assert!(text.contains("No runs yet"), "screen:\n{text}");
+        assert!(text.contains("veyqo run"), "screen:\n{text}");
+        assert!(text.contains("q quit"), "screen:\n{text}");
+        assert!(text.contains("VEYQO"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn overview_shows_run_state_and_waiting_hint() {
+        let app = sample_app();
+        let text = buffer_text(&app, 100, 30);
+        assert!(text.contains("demo-project"), "screen:\n{text}");
+        assert!(text.contains("Build an auth system"), "screen:\n{text}");
+        assert!(text.contains("waiting_for_approval"), "screen:\n{text}");
+        assert!(text.contains("Deploy v1"), "screen:\n{text}");
+        assert!(text.contains("to approve"), "screen:\n{text}");
+        assert!(text.contains("Overview"), "screen:\n{text}");
+        assert!(text.contains("Tasks"), "screen:\n{text}");
+        assert!(text.contains("Events"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn tasks_view_shows_claim_observed_and_evidence() {
+        let mut app = sample_app();
+        app.handle(Action::FocusView(View::Tasks));
+        app.selected_task = 0;
+        let text = buffer_text(&app, 100, 30);
+        assert!(text.contains("Work: auth"), "screen:\n{text}");
+        assert!(
+            text.contains("Agent claim: Implemented login and tests"),
+            "screen:\n{text}"
+        );
+        assert!(text.contains("Observed:"), "screen:\n{text}");
+        assert!(text.contains("Evidence:"), "screen:\n{text}");
+        assert!(text.contains("Deploy v1"), "screen:\n{text}");
+        assert!(text.contains("Press a to approve"), "screen:\n{text}");
+        assert!(text.contains("select task"), "screen:\n{text}");
+        assert!(text.contains("▸"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn events_view_lists_events() {
+        let mut app = sample_app();
+        app.handle(Action::FocusView(View::Events));
+        let text = buffer_text(&app, 100, 30);
+        assert!(text.contains("run_created"), "screen:\n{text}");
+        assert!(text.contains("scroll"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn small_terminal_shows_minimum_size_message() {
+        let app = sample_app();
+        let text = buffer_text(&app, 60, 12);
+        assert!(text.contains("Terminal too small"), "screen:\n{text}");
+        assert!(text.contains("72 × 20"), "screen:\n{text}");
+        assert!(text.contains("60 × 12"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn reject_requires_confirmation_dialog() {
+        let mut app = sample_app();
+        app.handle(Action::FocusView(View::Tasks));
+        app.selected_task = 1;
+        app.handle(Action::Reject);
+        let text = buffer_text(&app, 100, 30);
+        assert!(text.contains("Reject task"), "screen:\n{text}");
+        assert!(text.contains("[y]"), "screen:\n{text}");
+        assert!(text.contains("[n]"), "screen:\n{text}");
+        assert!(text.contains("y reject"), "screen:\n{text}");
+    }
+
+    #[test]
+    fn long_text_stays_inside_the_frame() {
+        let mut app = sample_app();
+        let long = "这是一个很长的目标，用来检查宽字符是否会导致界面溢出。".repeat(4);
+        app.runs[0].objective = long;
+        for (width, height) in [(72, 20), (100, 30), (140, 40)] {
+            for view in View::ALL {
+                let mut app_clone = App::new("demo", "c", "d");
+                app_clone.set_runs(app.runs.clone());
+                app_clone.set_details(app.tasks.clone(), app.events.clone());
+                app_clone.handle(Action::FocusView(view));
+                if view == View::Tasks {
+                    app_clone.selected_task = 1;
+                }
+                let text = buffer_text(&app_clone, width, height);
+                for line in text.lines() {
+                    // The buffer has one cell per column, so each row must be
+                    // exactly the frame width before trimming.
+                    assert!(
+                        line.chars().count() <= width as usize,
+                        "line too wide at {width}x{height}: {line:?}"
+                    );
+                }
+                assert!(
+                    text.contains('…'),
+                    "long text should be truncated at {width}x{height}"
+                );
+            }
+        }
+        let _ = (app.focus, app.selected_task);
+    }
+}

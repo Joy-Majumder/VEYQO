@@ -9,6 +9,30 @@ Newest entries are at the top.
 
 ## Done
 
+### 2026-12-27 — CLI UI and terminal dashboard
+
+- Installed the `tui-design` skill (`pageton/tui-design-skill`) and applied it
+  to the CLI.
+- Split the CLI into modules: `main.rs` (Clap), `project.rs`, `theme.rs`
+  (capability detection, 4-color palette, symbols, display-width text
+  helpers), `output.rs` (styled report, tables, doctor, task/status/log views),
+  `commands.rs`, `progress.rs` (live task events for `veyqo run` on a TTY).
+  ANSI output is off for pipes; `--no-color`, `NO_COLOR`, and `TERM=dumb` are
+  respected. Symbols always come with words.
+- Added `veyqo tui` (Ratatui + Crossterm): run sidebar, Overview / Tasks /
+  Events views, contextual key hints, minimum-size message at 72×20, confirm
+  dialog for reject, approve/reject in a background worker, terminal restore
+  on all exit paths, auto-refresh.
+- TUI architecture: `tui/app.rs` (state + pure actions/effects),
+  `tui/render.rs` (pure rendering), `tui/mod.rs` (input mapping, event loop,
+  worker, data loading).
+- Tests: 25 new CLI unit tests (theme, output, TUI state, key mapping,
+  headless TestBackend snapshots at 72×20, 100×30, 140×40, wide CJK text,
+  dialog, small terminal). Verified the TUI in a real PTY (100×30): rendering,
+  tab switching, quit, alternate-screen enter/leave, cursor restore.
+- Updated README with the Terminal UI section, keybindings, and terminal
+  requirements.
+
 ### 2026-12-27 — Quality skill applied
 
 - read the real code paths, removed
