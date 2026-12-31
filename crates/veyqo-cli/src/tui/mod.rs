@@ -244,6 +244,7 @@ fn run_worker(config_path: &Path, task_id: TaskId, title: &str, approve: bool) -
                 RunOutcome::Completed => format!("{verb} {title:?}: run completed"),
                 RunOutcome::Failed => format!("{verb} {title:?}: run failed"),
                 RunOutcome::Cancelled => format!("{verb} {title:?}: run cancelled"),
+                RunOutcome::Paused => format!("{verb} {title:?}: run paused"),
                 RunOutcome::WaitingForApproval { .. } => {
                     format!("{verb} {title:?}: run waits for another approval")
                 }

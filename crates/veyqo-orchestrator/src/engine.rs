@@ -35,6 +35,8 @@ pub enum RunOutcome {
     Failed,
     /// The owner cancelled the run.
     Cancelled,
+    /// The owner paused the run.
+    Paused,
     /// A task waits for an owner approval decision.
     WaitingForApproval {
         /// Task that needs the decision.
@@ -213,9 +215,16 @@ impl Harness {
             let outcome = outcome_for(&run);
             return Ok(RunResult { run, outcome });
         }
+        // A paused run stays paused until the owner resumes it explicitly.
+        if run.status == RunStatus::Paused {
+            return Ok(RunResult {
+                run,
+                outcome: RunOutcome::Paused,
+            });
+        }
         if matches!(
             run.status,
-            RunStatus::Created | RunStatus::Paused | RunStatus::WaitingForApproval
+            RunStatus::Created | RunStatus::WaitingForApproval
         ) {
             run.transition_to(RunStatus::Running)?;
             self.db.save_run(&run).await?;
@@ -245,6 +254,12 @@ impl Harness {
                 return Ok(RunResult {
                     run,
                     outcome: RunOutcome::Cancelled,
+                });
+            }
+            if run.status == RunStatus::Paused {
+                return Ok(RunResult {
+                    run,
+                    outcome: RunOutcome::Paused,
                 });
             }
 
@@ -666,6 +681,85 @@ impl Harness {
         )
         .await?;
         self.cancel_remaining_tasks(run_id, "run cancelled").await?;
+        Ok(run)
+    }
+
+    /// Pause a running run.
+    ///
+    /// The engine stops at its next loop check, so an agent that is already
+    /// running finishes its current attempt first. Continue the run with
+    /// [`Harness::resume_run`] and then [`Harness::execute_run`].
+    pub async fn pause_run(&self, run_id: RunId) -> Result<Run, HarnessError> {
+        let Some(mut run) = self.db.get_run(run_id).await? else {
+            return Err(HarnessError::NotFound {
+                entity: "run",
+                id: run_id.to_string(),
+            });
+        };
+        if run.status.is_terminal() {
+            return Err(HarnessError::InvalidInput {
+                message: format!(
+                    "run {run_id} is already finished (status: {})",
+                    run.status.as_str()
+                ),
+            });
+        }
+        if run.status == RunStatus::Paused {
+            return Ok(run);
+        }
+        if run.status != RunStatus::Running {
+            let hint = if run.status == RunStatus::WaitingForApproval {
+                "; approve or reject the waiting task first"
+            } else {
+                ""
+            };
+            return Err(HarnessError::InvalidInput {
+                message: format!(
+                    "run {run_id} cannot be paused (status: {}){hint}",
+                    run.status.as_str()
+                ),
+            });
+        }
+        run.transition_to(RunStatus::Paused)?;
+        self.db.save_run(&run).await?;
+        self.event(
+            run_id,
+            "run_paused",
+            None,
+            Some(json!({ "reason": "paused by owner" })),
+        )
+        .await?;
+        Ok(run)
+    }
+
+    /// Mark a paused run as running again, before [`Harness::execute_run`].
+    ///
+    /// A run that is already running is returned unchanged.
+    pub async fn resume_run(&self, run_id: RunId) -> Result<Run, HarnessError> {
+        let Some(mut run) = self.db.get_run(run_id).await? else {
+            return Err(HarnessError::NotFound {
+                entity: "run",
+                id: run_id.to_string(),
+            });
+        };
+        if run.status.is_terminal() {
+            return Err(HarnessError::InvalidInput {
+                message: format!(
+                    "run {run_id} is already finished (status: {})",
+                    run.status.as_str()
+                ),
+            });
+        }
+        if run.status == RunStatus::WaitingForApproval {
+            return Err(HarnessError::InvalidInput {
+                message: "approve or reject the waiting task first".to_owned(),
+            });
+        }
+        if matches!(run.status, RunStatus::Paused | RunStatus::Created) {
+            run.transition_to(RunStatus::Running)?;
+            self.db.save_run(&run).await?;
+            self.event(run_id, "run_resumed", None, None).await?;
+        }
         Ok(run)
     }
 
@@ -1111,6 +1205,7 @@ fn outcome_for(run: &Run) -> RunOutcome {
     match run.status {
         RunStatus::Completed => RunOutcome::Completed,
         RunStatus::Cancelled => RunOutcome::Cancelled,
+        RunStatus::Paused => RunOutcome::Paused,
         _ => RunOutcome::Failed,
     }
 }
@@ -1541,6 +1636,66 @@ mod tests {
                 .as_deref()
                 .is_some_and(|data| data.contains("Fake model plan"))
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pause_and_resume_a_run() {
+        let dir = temp_project("pause");
+        let text = config_text("");
+        let harness = harness(&text, &dir).await;
+
+        let run = harness.create_run("Build a small app").await.expect("run");
+        assert_eq!(run.status, RunStatus::Running);
+
+        let paused = harness.pause_run(run.id).await.expect("pause");
+        assert_eq!(paused.status, RunStatus::Paused);
+
+        // Pausing again is safe, and a paused run does not execute itself.
+        let again = harness.pause_run(run.id).await.expect("pause twice");
+        assert_eq!(again.status, RunStatus::Paused);
+        let result = harness.execute_run(run.id).await.expect("paused execute");
+        assert_eq!(result.outcome, RunOutcome::Paused);
+        assert_eq!(result.run.status, RunStatus::Paused);
+
+        // Resume marks the run as running, and executing it completes it.
+        let resumed = harness.resume_run(run.id).await.expect("resume");
+        assert_eq!(resumed.status, RunStatus::Running);
+        let result = harness.execute_run(run.id).await.expect("execute resumed");
+        assert_eq!(result.outcome, RunOutcome::Completed);
+        assert_eq!(result.run.status, RunStatus::Completed);
+
+        let events = harness.db().list_events(run.id).await.expect("events");
+        let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+        assert!(kinds.contains(&"run_paused"), "events: {kinds:?}");
+        assert!(kinds.contains(&"run_resumed"), "events: {kinds:?}");
+
+        // A finished run cannot be paused or resumed.
+        assert!(harness.pause_run(run.id).await.is_err());
+        assert!(harness.resume_run(run.id).await.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn waiting_run_cannot_be_paused() {
+        let dir = temp_project("pause-wait");
+        let text = config_text("");
+        let harness = harness(&text, &dir).await;
+        let result = harness
+            .run_plan("Ship it", gated_plan())
+            .await
+            .expect("plan");
+        assert!(matches!(
+            result.outcome,
+            RunOutcome::WaitingForApproval { .. }
+        ));
+        let error = harness
+            .pause_run(result.run.id)
+            .await
+            .expect_err("cannot pause");
+        assert!(matches!(error, HarnessError::InvalidInput { .. }));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

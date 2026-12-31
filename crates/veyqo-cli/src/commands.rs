@@ -661,6 +661,7 @@ pub async fn cmd_runs_resume(project: &Project, run_id: &str, theme: &Theme) -> 
     let id: RunId = run_id
         .parse()
         .map_err(|error| anyhow!("invalid run ID {run_id:?}: {error}"))?;
+    harness.resume_run(id).await?;
     let result = harness.execute_run(id).await?;
     let tasks = harness.db().list_tasks(result.run.id).await?;
     println!("{}", render_report(theme, &result.run, &tasks));
@@ -749,6 +750,29 @@ pub async fn cmd_stop(project: &Project, run_id: &str, theme: &Theme) -> anyhow:
             error
         );
     }
+    Ok(())
+}
+
+/// Pause a running run.
+pub async fn cmd_pause(project: &Project, run_id: &str, theme: &Theme) -> anyhow::Result<()> {
+    let id: RunId = run_id
+        .parse()
+        .map_err(|error| anyhow!("invalid run ID {run_id:?}: {error}"))?;
+    let harness = project.harness().await?;
+    let run = harness.pause_run(id).await?;
+    println!(
+        "{} Run {} paused.",
+        theme.tone(crate::theme::Tone::Warning, "‖"),
+        run.id
+    );
+    println!(
+        "{} {}",
+        theme.tone(crate::theme::Tone::Muted, "Continue it with:"),
+        theme.tone(
+            crate::theme::Tone::Accent,
+            &format!("veyqo runs resume {}", run.id)
+        )
+    );
     Ok(())
 }
 

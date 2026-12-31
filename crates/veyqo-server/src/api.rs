@@ -176,6 +176,19 @@ pub(crate) async fn cancel_run(
     Ok(Json(json!({ "run": run })))
 }
 
+/// `POST /api/v1/runs/{id}/pause`
+pub(crate) async fn pause_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    check_origin(&headers)?;
+    let run_id = parse_run_id(&id)?;
+    let run = harness(&state).pause_run(run_id).await?;
+    Ok(Json(json!({ "run": run })))
+}
+
 /// `POST /api/v1/runs/{id}/resume` — continue an unfinished run in the background.
 pub(crate) async fn resume_run(
     State(state): State<AppState>,
@@ -199,6 +212,7 @@ pub(crate) async fn resume_run(
             "approve or reject the waiting task first",
         ));
     }
+    let run = harness(&state).resume_run(run_id).await?;
     if !state.begin_run(run_id) {
         return Err(ApiError::conflict("run is already executing"));
     }

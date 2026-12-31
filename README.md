@@ -96,6 +96,7 @@ Common commands:
 | `veyqo logs [RUN_ID]` | Show stored events for a run |
 | `veyqo report [RUN_ID]` | Print the execution report |
 | `veyqo approve <TASK_ID>` / `reject <TASK_ID>` | Decide tasks that wait for approval |
+| `veyqo pause <RUN_ID>` | Pause a running run (continue with `veyqo runs resume`) |
 | `veyqo stop <RUN_ID>` | Cancel a run and its unfinished tasks |
 
 ## Terminal UI
@@ -145,9 +146,12 @@ The dashboard works on desktop and phone screens:
   verification evidence, and error.
 - **Events:** the live event timeline, updated over Server-Sent Events.
 - **Report:** the same execution report as `veyqo report`.
-- Start a new run, approve or reject waiting tasks, and cancel unfinished
-  runs. Changes made by the browser show up in the CLI, and the other way
-  around, because both use the same database.
+- Start a new run, approve or reject waiting tasks, and pause, resume, or
+  cancel runs. Changes made by the browser show up in the CLI, and the other
+  way around, because both use the same database.
+- Installable: the dashboard is a Progressive Web App. It caches its own
+  files, so the app opens without a network; runs, events, and reports still
+  come from the server.
 
 `veyqo server status` checks whether the server answers. `veyqo server stop`
 stops a server started from the same project.
@@ -165,12 +169,14 @@ Security defaults:
   (for example `0.0.0.0`) and `remote_access` to `local` (trusted Wi-Fi) or
   `private` (VPN or mesh network such as Tailscale). Put the server behind
   HTTPS for any other network. The server refuses a non-loopback bind while
-  `remote_access = "disabled"`.
+  `remote_access = "disabled"`. Read
+  [docs/remote-access.md](docs/remote-access.md) for the phone and private
+  network steps.
 
 The JSON API lives under `/api/v1` (`health`, `auth/session`, `runs`,
-`runs/{id}`, `runs/{id}/cancel`, `runs/{id}/resume`, `tasks`, `employees`,
-`approvals`, `approvals/{task_id}/decision`, `reports/{run_id}`, `events`,
-and `events/stream`).
+`runs/{id}`, `runs/{id}/pause`, `runs/{id}/resume`, `runs/{id}/cancel`,
+`tasks`, `employees`, `approvals`, `approvals/{task_id}/decision`,
+`reports/{run_id}`, `events`, and `events/stream`).
 
 ## Connect an agent
 

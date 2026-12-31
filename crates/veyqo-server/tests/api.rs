@@ -617,6 +617,139 @@ async fn approvals_need_owner_and_same_origin() {
 }
 
 #[tokio::test]
+async fn pauses_and_resumes_a_run() {
+    let (dir, state) = setup("pause").await;
+    let cookie = login(&state).await;
+    let run = harness(&state)
+        .create_run("Pause this run")
+        .await
+        .expect("create run");
+    let run_id = run.id.to_string();
+
+    // Pause needs a session.
+    let (status, _, _) = send(
+        &state,
+        request(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/pause"),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Cross-origin browser writes are refused.
+    let (status, _, _) = send(
+        &state,
+        request(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/pause"),
+            &[
+                ("cookie", &cookie),
+                ("origin", "http://evil.example"),
+                ("host", "127.0.0.1:7331"),
+            ],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Same-origin pause works and is safe to repeat.
+    for _ in 0..2 {
+        let (status, _, body) = send(
+            &state,
+            request(
+                Method::POST,
+                &format!("/api/v1/runs/{run_id}/pause"),
+                &[
+                    ("cookie", &cookie),
+                    ("origin", "http://127.0.0.1:7331"),
+                    ("host", "127.0.0.1:7331"),
+                ],
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        assert_eq!(json_body(&body)["run"]["status"], "paused");
+    }
+
+    // Resume continues the run in the background until it completes.
+    let (status, _, body) = send(
+        &state,
+        request(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/resume"),
+            &[
+                ("cookie", &cookie),
+                ("origin", "http://127.0.0.1:7331"),
+                ("host", "127.0.0.1:7331"),
+            ],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "body: {body}");
+    let detail = wait_for_run(&state, &cookie, &run_id, |value| {
+        value["run"]["status"] == "completed"
+    })
+    .await;
+    assert_eq!(detail["run"]["status"], "completed");
+
+    // A finished run can be neither paused nor resumed.
+    let (status, _, _) = send(
+        &state,
+        request(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/pause"),
+            &[("cookie", &cookie)],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = send(
+        &state,
+        request(
+            Method::POST,
+            &format!("/api/v1/runs/{run_id}/resume"),
+            &[("cookie", &cookie)],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Events log the pause and the resume.
+    let (status, _, body) = send(
+        &state,
+        request(
+            Method::GET,
+            &format!("/api/v1/events?run_id={run_id}"),
+            &[("cookie", &cookie)],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let events = json_body(&body);
+    let kinds: Vec<&str> = events["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|event| event["kind"].as_str())
+        .collect();
+    for expected in ["run_paused", "run_resumed", "run_completed"] {
+        assert!(kinds.contains(&expected), "missing event {expected}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn event_stream_sends_new_events() {
     let (dir, state) = setup("stream").await;
     let harness = harness(&state);
@@ -729,6 +862,16 @@ async fn serves_dashboard_assets() {
     let (status, _, body) = send(&state, request(Method::GET, "/styles.css", &[], None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("--paper"));
+
+    let (status, headers, body) = send(&state, request(Method::GET, "/sw.js", &[], None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("caches"));
+    assert!(
+        headers
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("worker-src 'self'"))
+    );
 
     let (status, headers, _) = send(&state, request(Method::GET, "/favicon.png", &[], None)).await;
     assert_eq!(status, StatusCode::OK);

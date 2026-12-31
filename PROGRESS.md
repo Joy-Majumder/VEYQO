@@ -9,6 +9,29 @@ Newest entries are at the top.
 
 ## Done
 
+### 2026-12-31 — Pause runs, PWA shell, remote-access guide (v0.8 complete)
+
+- Pause and resume runs: `Harness::pause_run` transitions a running run to
+  `Paused` and records a `run_paused` event; the engine loop stops at its next
+  check with `RunOutcome::Paused`. `Harness::resume_run` marks a paused run as
+  running again and records `run_resumed`. `execute_run` no longer resumes a
+  paused run on its own, so a pause during planning stays in effect.
+- CLI: `veyqo pause <RUN_ID>`; `veyqo runs resume` now calls `resume_run`
+  first. TUI outcome text handles the paused state.
+- API: `POST /api/v1/runs/{id}/pause` (auth and same-origin checks). Resume
+  now uses `resume_run` before the background worker starts.
+- Web dashboard: a Pause run button shows while a run is running; Resume
+  appears when it is paused. A service worker (`apps/web/sw.js`, served at
+  `/sw.js`) caches the app shell and always fetches API calls from the
+  network. CSP adds `worker-src 'self'`. The client registers the worker.
+- New `docs/remote-access.md`: same Wi-Fi, private VPN/mesh (Tailscale,
+  WireGuard), and HTTPS reverse-proxy deployment, plus a security checklist
+  and troubleshooting. README links to it.
+- Tests: engine pause/resume and waiting-run refusal, API pause/resume flow
+  (auth, origin, repeat pause, resume to completed, errors, events), and the
+  `/sw.js` asset. `cargo test --workspace` passes (111 tests), `cargo fmt`
+  and clippy pass.
+
 ### 2026-12-31 — Web dashboard and server (draft v0.8 start)
 
 - New crate `veyqo-server` (Axum): JSON API under `/api/v1` (health, auth
@@ -273,11 +296,16 @@ Do not add new logo copies in other folders.
 - Added `/target` to `.gitignore`.
 - Checked that `cargo build` works.
 
-## Next steps (from draft.md section 21)
+## Next steps (from draft.md section 20 and 21)
 
-1. Step 2: core types in `veyqo-core` (RunId, TaskId, EmployeeId, SessionId,
-   TaskStatus, RunStatus, Task, Employee, AgentSession, HarnessError).
-2. Step 3: configuration loading (TOML) and validation.
-3. Step 4: SQLite storage with migrations.
-4. Step 5: CLI commands (`init`, `doctor`, `task create/list/inspect`, `status`).
-5. Later crates (models, agents, orchestrator, ...) are added only when needed.
+The v0.8 exit criterion is met: start a run on the host and supervise it from
+a phone browser. The next milestone is v1.0:
+
+1. Stable adapter interfaces and conformance tests for model and agent
+   adapters.
+2. Documentation and examples: model provider guide, agent adapter guide.
+3. Security review of the API, sign-in, and approval paths.
+4. Cross-platform CI: build, fmt, clippy, and tests on Linux, macOS, and
+   Windows.
+5. Packaging and a release process.
+6. Compatibility policy.

@@ -492,6 +492,9 @@ function renderRunHead() {
   if (run.status === 'waiting_for_approval') {
     actions = '<span class="muted small">Waiting for your decision.</span>';
   } else if (active) {
+    if (run.status === 'running') {
+      actions += `<button type="button" class="btn btn-ghost btn-small" data-action="pause-run"${state.busy ? ' disabled' : ''}>Pause run</button>`;
+    }
     if (run.status === 'paused' || run.status === 'created') {
       actions += `<button type="button" class="btn btn-ghost btn-small" data-action="resume-run"${state.busy ? ' disabled' : ''}>Resume run</button>`;
     }
@@ -854,6 +857,24 @@ async function cancelRun() {
   }
 }
 
+async function pauseRun() {
+  const run = state.detail?.run;
+  if (!run || state.busy) return;
+  state.busy = true;
+  renderMain();
+  try {
+    await api(`/runs/${encodeURIComponent(run.id)}/pause`, { method: 'POST' });
+    toast('Run paused. It stops at the next step.');
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) {
+      toast(error.message, 'bad');
+    }
+  } finally {
+    state.busy = false;
+    await refreshAfterChange();
+  }
+}
+
 async function resumeRun() {
   const run = state.detail?.run;
   if (!run || state.busy) return;
@@ -955,6 +976,8 @@ async function onPanelClick(event) {
     await decide(button.dataset.taskId, 'reject');
   } else if (action === 'cancel-run') {
     await cancelRun();
+  } else if (action === 'pause-run') {
+    await pauseRun();
   } else if (action === 'resume-run') {
     await resumeRun();
   } else if (action === 'copy-report') {
@@ -1074,6 +1097,14 @@ function wireEvents() {
 }
 
 /* ---------- Start ---------- */
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      /* the dashboard works without offline caching */
+    });
+  });
+}
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {

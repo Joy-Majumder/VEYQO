@@ -102,6 +102,11 @@ enum Command {
         /// Run ID.
         run_id: String,
     },
+    /// Pause a running run. Continue it with `veyqo runs resume`.
+    Pause {
+        /// Run ID.
+        run_id: String,
+    },
     /// Open the interactive dashboard (needs a terminal).
     Tui,
     /// Start, check, or stop the web dashboard server.
@@ -326,6 +331,10 @@ async fn run(cli: Cli, theme: Theme) -> anyhow::Result<()> {
         Command::Stop { run_id } => {
             let project = Project::load(&config_path)?;
             commands::cmd_stop(&project, &run_id, &theme).await
+        }
+        Command::Pause { run_id } => {
+            let project = Project::load(&config_path)?;
+            commands::cmd_pause(&project, &run_id, &theme).await
         }
         Command::Tui => {
             let project = Project::load(&config_path)?;

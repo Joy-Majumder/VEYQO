@@ -7,13 +7,14 @@ use axum::response::{IntoResponse, Response};
 const INDEX: &str = include_str!("../../../apps/web/index.html");
 const STYLES: &str = include_str!("../../../apps/web/styles.css");
 const SCRIPT: &str = include_str!("../../../apps/web/app.js");
+const SERVICE_WORKER: &str = include_str!("../../../apps/web/sw.js");
 const MANIFEST: &str = include_str!("../../../apps/web/manifest.webmanifest");
 const FAVICON: &[u8] = include_bytes!("../../../apps/web/favicon.png");
 const ICON: &[u8] = include_bytes!("../../../assets/logo/veyqo-icon-256.png");
 
 // Inline style attributes are allowed for width values in the progress bar and
 // small spacing tweaks. Scripts must come from this server.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 fn asset(content_type: &'static str, cache: &'static str, body: Body) -> Response {
     let mut response = body.into_response();
@@ -49,6 +50,11 @@ pub(crate) async fn styles() -> Response {
 /// `GET /app.js`
 pub(crate) async fn script() -> Response {
     text_asset("text/javascript; charset=utf-8", SCRIPT)
+}
+
+/// `GET /sw.js`
+pub(crate) async fn service_worker() -> Response {
+    text_asset("text/javascript; charset=utf-8", SERVICE_WORKER)
 }
 
 /// `GET /manifest.webmanifest`
