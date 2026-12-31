@@ -85,6 +85,8 @@ Common commands:
 | --- | --- |
 | `veyqo init` | Create a starter `veyqo.toml` |
 | `veyqo doctor` | Check config, storage, adapters, and model keys |
+| `veyqo model list` | List model providers and API key status |
+| `veyqo model test [--provider P]` | Send a short prompt to check a model API |
 | `veyqo config check` | Validate a config file |
 | `veyqo run [OBJECTIVE] [--file FILE]` | Plan and run an objective |
 | `veyqo status` | Show the latest run at a glance |
@@ -146,6 +148,9 @@ The dashboard works on desktop and phone screens:
   verification evidence, and error.
 - **Events:** the live event timeline, updated over Server-Sent Events.
 - **Report:** the same execution report as `veyqo report`.
+- **Setup:** see the planner mode, provider, model, API key status (names
+  only), team adapters, and verification commands. A **Test model** button
+  sends one short prompt to the configured planner model.
 - Start a new run, approve or reject waiting tasks, and pause, resume, or
   cancel runs. Changes made by the browser show up in the CLI, and the other
   way around, because both use the same database.
@@ -175,8 +180,9 @@ Security defaults:
 
 The JSON API lives under `/api/v1` (`health`, `auth/session`, `runs`,
 `runs/{id}`, `runs/{id}/pause`, `runs/{id}/resume`, `runs/{id}/cancel`,
-`tasks`, `employees`, `approvals`, `approvals/{task_id}/decision`,
-`reports/{run_id}`, `events`, and `events/stream`).
+`tasks`, `employees`, `setup`, `setup/test-model`, `approvals`,
+`approvals/{task_id}/decision`, `reports/{run_id}`, `events`, and
+`events/stream`).
 
 ## Connect an agent
 
@@ -190,6 +196,7 @@ Set an employee's `agent` field to a built-in preset:
 | `claude` | `claude -p "{prompt}"` |
 | `gemini` | `gemini -p "{prompt}"` |
 | `freebuff` | `freebuff --print --prompt "{prompt}"` (needs a Freebuff version with print mode) |
+| `model` | The `[boss]` model provider and model (a model-backed employee) |
 
 Any other agent CLI can be added as an adapter. Use `{prompt}` and
 `{workspace}` as placeholders. If no argument contains `{prompt}`, the prompt
@@ -201,16 +208,51 @@ command = "my-agent"
 args = ["run", "{prompt}"]
 ```
 
-To let the Boss plan with a model, set a model provider. Providers are
-`openai`, `openrouter`, `ollama`, and any OpenAI-compatible endpoint
-(`openai-compatible` with `base_url`). API keys come from environment
-variables such as `VEYQO_OPENAI_API_KEY`.
+To let the Boss plan with a model, set a model provider. Built-in providers
+are `openai`, `openrouter`, `anthropic`, `gemini`, `ollama`, and
+`openai-compatible`. API keys come from environment variables such as
+`VEYQO_OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`.
 
 ```toml
 [boss]
 provider = "openai"
 model = "gpt-4o-mini"
 ```
+
+Any other AI API can be added as a named provider. This works for OpenAI-
+compatible endpoints, and `kind` can also be `anthropic`, `gemini`, `openai`,
+`openrouter`, or `ollama`:
+
+```toml
+[boss]
+provider = "deepseek"
+model = "deepseek-chat"
+
+[providers.deepseek]
+kind = "openai-compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+```
+
+Employees can use a model API directly instead of an agent CLI: set
+`agent = "model"` to use the Boss model, or add an adapter with `provider` and
+`model`.
+
+```toml
+[[employees]]
+id = "writer"
+role = "writer"
+agent = "writer"
+
+[adapters.writer]
+provider = "anthropic"
+model = "claude-sonnet-4"
+```
+
+Check a provider setup with `veyqo doctor`, `veyqo model list`, and
+`veyqo model test`. Read [docs/model-providers.md](docs/model-providers.md)
+for the provider guide and [docs/agent-adapters.md](docs/agent-adapters.md)
+for the adapter guide.
 
 Harness-run checks go in `[verification]`. Each command runs in the workspace
 after a task succeeds; a non-zero exit fails the task.
@@ -227,10 +269,10 @@ Rust · Tokio · SQLite · TOML · Clap · reqwest · Axum · Ratatui · Crosste
 ## Status
 
 Early development. The CLI harness runs end to end: planning, scheduling,
-agent adapters, approvals, retries, verification commands, events, reports,
-an interactive terminal dashboard, and a local web dashboard with a JSON API
-and live updates. Hosted HTTPS deployment and multi-user access are not built
-yet.
+agent adapters, model providers, model-backed employees, approvals, retries,
+verification commands, events, reports, an interactive terminal dashboard,
+and a local web dashboard with a setup view, a JSON API, and live updates.
+Hosted HTTPS deployment and multi-user access are not built yet.
 
 ## AI Usage
 
@@ -247,7 +289,8 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 Report security issues as described in [SECURITY.md](SECURITY.md), and follow
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Read
+[docs/compatibility.md](docs/compatibility.md) for the compatibility policy.
 
 <div align="center">
 

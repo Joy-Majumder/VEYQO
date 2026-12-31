@@ -107,6 +107,11 @@ enum Command {
         /// Run ID.
         run_id: String,
     },
+    /// List model providers or test a model API connection.
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
     /// Open the interactive dashboard (needs a terminal).
     Tui,
     /// Start, check, or stop the web dashboard server.
@@ -131,6 +136,32 @@ enum ServerCommand {
     Status,
     /// Stop a dashboard server started from this project.
     Stop,
+}
+
+#[derive(Subcommand)]
+enum ModelCommand {
+    /// List built-in and configured model providers with API key status.
+    List,
+    /// Send a short prompt to a model provider to check the API setup.
+    Test {
+        /// Provider name. Default: `boss.provider` from the config.
+        provider: Option<String>,
+        /// Model name. Default: `boss.model` from the config.
+        #[arg(long)]
+        model: Option<String>,
+        /// Base URL. Default: `boss.base_url` or the provider default.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// API key environment variable name. Default: `boss.api_key_env`.
+        #[arg(long)]
+        api_key_env: Option<String>,
+        /// Prompt text to send.
+        #[arg(
+            long,
+            default_value = "Reply with one short sentence that confirms the connection works."
+        )]
+        prompt: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -335,6 +366,30 @@ async fn run(cli: Cli, theme: Theme) -> anyhow::Result<()> {
         Command::Pause { run_id } => {
             let project = Project::load(&config_path)?;
             commands::cmd_pause(&project, &run_id, &theme).await
+        }
+        Command::Model { command } => {
+            let project = Project::load(&config_path)?;
+            match command {
+                ModelCommand::List => commands::cmd_model_list(&project, &theme),
+                ModelCommand::Test {
+                    provider,
+                    model,
+                    base_url,
+                    api_key_env,
+                    prompt,
+                } => {
+                    commands::cmd_model_test(
+                        &project,
+                        provider,
+                        model,
+                        base_url,
+                        api_key_env,
+                        prompt,
+                        &theme,
+                    )
+                    .await
+                }
+            }
         }
         Command::Tui => {
             let project = Project::load(&config_path)?;

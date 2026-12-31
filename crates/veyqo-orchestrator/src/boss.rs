@@ -22,7 +22,12 @@ impl BossPlanner {
     pub fn from_config(config: &Config) -> Result<Self, HarnessError> {
         // Config validation requires boss.model when boss.provider is set.
         let provider = match &config.boss.provider {
-            Some(provider) => Some(provider_for(provider, config.boss.base_url.as_deref())?),
+            Some(provider) => Some(provider_for(
+                provider,
+                config.boss.base_url.as_deref(),
+                config.boss.api_key_env.as_deref(),
+                &config.providers,
+            )?),
             None => None,
         };
         Ok(Self {

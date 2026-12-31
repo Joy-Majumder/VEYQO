@@ -1,0 +1,28 @@
+# Minimal VEYQO project.
+# Runs offline with the fake agent. Replace the agent or add a model provider
+# to use a real AI API.
+
+[project]
+name = "basic-agent"
+workspace = "./workspace"
+
+[boss]
+name = "boss"
+agent = "fake"
+# provider = "openai"
+# model = "gpt-4o-mini"
+
+[[employees]]
+id = "developer"
+role = "developer"
+agent = "fake"
+
+[verification]
+# The harness runs these commands in the workspace after each task succeeds.
+commands = []
+
+[server]
+enabled = false
+bind_address = "127.0.0.1"
+port = 7331
+remote_access = "disabled"

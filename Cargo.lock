@@ -2901,6 +2901,7 @@ dependencies = [
  "async-trait",
  "tokio",
  "veyqo-core",
+ "veyqo-models",
 ]
 
 [[package]]
@@ -2979,7 +2980,9 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+ "veyqo-agents",
  "veyqo-core",
+ "veyqo-models",
  "veyqo-orchestrator",
  "veyqo-storage",
 ]

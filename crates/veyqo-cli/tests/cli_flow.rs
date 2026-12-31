@@ -124,3 +124,62 @@ fn cli_runs_verifies_and_approves_tasks_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_models_and_model_backed_workflow() {
+    let dir = temp_dir();
+    let config = r#"
+[project]
+name = "model-flow"
+workspace = "./workspace"
+
+[boss]
+name = "boss"
+agent = "fake"
+provider = "fake"
+model = "fake-model"
+
+[[employees]]
+id = "dev"
+role = "developer"
+agent = "model"
+
+[providers.deepseek]
+kind = "openai-compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "VEYQO_TEST_MISSING_DEEPSEEK_KEY"
+
+[verification]
+commands = ["echo verified > verification.txt"]
+"#;
+    let path = dir.join("veyqo.toml");
+    std::fs::write(&path, config).expect("write config");
+
+    let out = assert_ok(&run(&dir, &["config", "check"]), "config check");
+    assert!(out.contains("config OK"));
+
+    let out = assert_ok(&run(&dir, &["model", "list"]), "model list");
+    assert!(out.contains("anthropic"), "model list output:\n{out}");
+    assert!(out.contains("gemini"));
+    assert!(out.contains("deepseek"));
+    assert!(out.contains("CONFIGURED PROVIDERS"));
+
+    let out = assert_ok(&run(&dir, &["model", "test"]), "model test");
+    assert!(out.contains("Model replied"), "model test output:\n{out}");
+    assert!(out.contains("Fake model plan"));
+
+    let out = assert_ok(&run(&dir, &["doctor"]), "doctor");
+    assert!(
+        out.contains("Result: 0 failure(s)"),
+        "doctor output:\n{out}"
+    );
+    assert!(out.contains("model fake-model via provider fake"));
+
+    let out = assert_ok(&run(&dir, &["run", "Build a small TODO CLI"]), "run");
+    assert!(out.contains("Status: completed"), "run output:\n{out}");
+    let marker = std::fs::read_to_string(dir.join("workspace").join("verification.txt"))
+        .expect("verification file");
+    assert_eq!(marker.trim(), "verified");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

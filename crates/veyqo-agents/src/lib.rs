@@ -7,6 +7,7 @@
 
 mod command;
 mod fake;
+mod model;
 pub mod presets;
 
 use std::path::PathBuf;
@@ -18,7 +19,10 @@ use veyqo_core::{AgentSession, EmployeeId, HarnessError, RunId, TaskId};
 
 pub use command::CommandAgent;
 pub use fake::FakeAgent;
-pub use presets::{AdapterSpec, build_adapter, preset, program_on_path, resolve_adapter};
+pub use model::ModelAgent;
+pub use presets::{
+    AdapterKind, AdapterSpec, build_adapter, preset, program_on_path, resolve_adapter,
+};
 
 /// What the harness asks an agent to do.
 #[derive(Debug, Clone)]
@@ -290,21 +294,66 @@ mod tests {
 
     #[test]
     fn presets_and_custom_adapters_resolve() {
-        let mut overrides = std::collections::BTreeMap::new();
-        let fake = build_adapter("fake", &overrides).expect("fake adapter");
+        let mut config = veyqo_core::Config::default();
+        let fake = build_adapter("fake", &config).expect("fake adapter");
         assert_eq!(fake.name(), "fake");
-        let freebuff = build_adapter("freebuff", &overrides).expect("freebuff adapter");
+        let freebuff = build_adapter("freebuff", &config).expect("freebuff adapter");
         assert_eq!(freebuff.name(), "freebuff");
 
-        overrides.insert(
+        config.adapters.insert(
             "my-agent".to_owned(),
             veyqo_core::AdapterConfig {
                 command: "my-agent".to_owned(),
                 args: vec!["run".to_owned(), "{prompt}".to_owned()],
+                provider: None,
+                model: None,
+                base_url: None,
+                api_key_env: None,
             },
         );
-        let custom = build_adapter("my-agent", &overrides).expect("custom adapter");
+        let custom = build_adapter("my-agent", &config).expect("custom adapter");
         assert_eq!(custom.name(), "my-agent");
-        assert!(build_adapter("missing", &overrides).is_err());
+        assert!(build_adapter("missing", &config).is_err());
+        let spec = resolve_adapter("my-agent", &config).expect("spec");
+        assert!(matches!(spec.kind, AdapterKind::Command { .. }));
+    }
+
+    #[test]
+    fn model_preset_and_model_adapter_resolve() {
+        let config = veyqo_core::Config::default();
+        assert!(build_adapter("model", &config).is_err());
+
+        let text = r#"
+[boss]
+provider = "fake"
+model = "fake-model"
+
+[adapters.writer]
+provider = "fake"
+model = "fake-writer"
+"#;
+        let config = veyqo_core::Config::from_toml_str(text).expect("config");
+        let spec = resolve_adapter("model", &config).expect("model preset");
+        assert_eq!(
+            spec.kind,
+            AdapterKind::Model {
+                provider: "fake".to_owned(),
+                model: "fake-model".to_owned(),
+                base_url: None,
+                api_key_env: None,
+            }
+        );
+        let writer = resolve_adapter("writer", &config).expect("writer adapter");
+        assert_eq!(
+            writer.kind,
+            AdapterKind::Model {
+                provider: "fake".to_owned(),
+                model: "fake-writer".to_owned(),
+                base_url: None,
+                api_key_env: None,
+            }
+        );
+        let agent = build_adapter("writer", &config).expect("model adapter");
+        assert_eq!(agent.name(), "writer");
     }
 }

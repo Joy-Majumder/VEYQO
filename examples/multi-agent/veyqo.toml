@@ -1,0 +1,63 @@
+# Multi-agent example: a Boss plans, two model-backed employees work,
+# and the harness checks each result.
+#
+# The fake provider works offline. Replace it with a real provider:
+#
+# [boss]
+# name = "boss"
+# agent = "fake"
+# provider = "anthropic"
+# model = "claude-sonnet-4"
+#
+# Or add any OpenAI-compatible API with a [providers.<name>] table. See
+# docs/model-providers.md.
+
+[project]
+name = "multi-agent"
+workspace = "./workspace"
+
+[boss]
+name = "boss"
+agent = "fake"
+provider = "fake"
+model = "fake-model"
+
+[workforce]
+autonomous_delegation = true
+max_employees = 4
+max_concurrent_agents = 1
+max_delegation_depth = 3
+
+[[employees]]
+id = "researcher"
+role = "researcher"
+agent = "model"
+capabilities = ["researcher", "research"]
+enabled = true
+
+[[employees]]
+id = "developer"
+role = "developer"
+agent = "writer"
+capabilities = ["developer", "writing"]
+enabled = true
+
+[[employees]]
+id = "reviewer"
+role = "reviewer"
+agent = "model"
+capabilities = ["reviewer"]
+enabled = true
+
+[adapters.writer]
+provider = "fake"
+model = "fake-writer"
+
+[verification]
+commands = ["echo verified > verification.txt"]
+
+[server]
+enabled = false
+bind_address = "127.0.0.1"
+port = 7331
+remote_access = "disabled"

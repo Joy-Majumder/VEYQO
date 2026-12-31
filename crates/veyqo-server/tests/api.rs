@@ -840,6 +840,108 @@ async fn event_stream_sends_new_events() {
 }
 
 #[tokio::test]
+async fn setup_reports_planner_providers_and_tests_the_model() {
+    let (dir, state) = setup("setup").await;
+    let (status, _, _) = send(&state, request(Method::GET, "/api/v1/setup", &[], None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let cookie = login(&state).await;
+    let (status, _, body) = send(
+        &state,
+        request(Method::GET, "/api/v1/setup", &[("cookie", &cookie)], None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = json_body(&body);
+    assert_eq!(value["planner"]["mode"], "deterministic");
+    assert_eq!(value["planner"]["ready"], true);
+    let provider_names: Vec<&str> = value["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    assert!(provider_names.contains(&"anthropic"));
+    assert!(provider_names.contains(&"gemini"));
+    assert!(
+        value["adapters"]
+            .as_array()
+            .expect("adapters")
+            .iter()
+            .any(|item| item["name"] == "fake" && item["ready"] == true)
+    );
+
+    // Without a model provider, a model test is rejected clearly.
+    let (status, _, body) = send(
+        &state,
+        request(
+            Method::POST,
+            "/api/v1/setup/test-model",
+            &[("cookie", &cookie)],
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("no model provider"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A model provider setup reports ready and answers a test prompt.
+    let config = Config::from_toml_str(&format!(
+        "{CONFIG}\n[boss]\nprovider = \"fake\"\nmodel = \"fake-model\"\n\n[providers.deepseek]\nkind = \"openai-compatible\"\nbase_url = \"https://api.deepseek.com/v1\"\napi_key_env = \"VEYQO_TEST_MISSING_DEEPSEEK_KEY\"\n"
+    ))
+    .expect("config");
+    let dir = std::env::temp_dir().join(format!("veyqo-web-setup-model-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let db = Database::open(dir.join(".veyqo").join("veyqo.db"))
+        .await
+        .expect("db");
+    let state = AppState::new(dir.clone(), config, db, TOKEN);
+    let cookie = login(&state).await;
+
+    let (status, _, body) = send(
+        &state,
+        request(Method::GET, "/api/v1/setup", &[("cookie", &cookie)], None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let value = json_body(&body);
+    assert_eq!(value["planner"]["mode"], "model");
+    assert_eq!(value["planner"]["provider"], "fake");
+    assert_eq!(value["planner"]["ready"], true);
+    let deepseek = value["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .find(|item| item["name"] == "deepseek")
+        .expect("custom provider");
+    assert_eq!(deepseek["source"], "config");
+    assert_eq!(deepseek["key_optional"], false);
+    assert_eq!(deepseek["key_set"].as_array().expect("key_set").len(), 0);
+
+    let (status, _, body) = send(
+        &state,
+        request(
+            Method::POST,
+            "/api/v1/setup/test-model",
+            &[("cookie", &cookie)],
+            Some(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let value = json_body(&body);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["provider"], "fake");
+    assert!(
+        value["reply"]
+            .as_str()
+            .is_some_and(|reply| reply.contains("Fake model plan"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn serves_dashboard_assets() {
     let (dir, state) = setup("assets").await;
     let (status, headers, body) = send(&state, request(Method::GET, "/", &[], None)).await;

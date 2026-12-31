@@ -821,7 +821,7 @@ impl Harness {
             if adapters.contains_key(&name) {
                 continue;
             }
-            let adapter = build_adapter(&name, &self.config.adapters)?;
+            let adapter = build_adapter(&name, &self.config)?;
             adapters.insert(name, adapter);
         }
         Ok(adapters)
@@ -1636,6 +1636,43 @@ mod tests {
                 .as_deref()
                 .is_some_and(|data| data.contains("Fake model plan"))
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn model_backed_employees_complete_a_run() {
+        let dir = temp_project("model-agent");
+        let text = r#"
+[project]
+name = "test-project"
+workspace = "./workspace"
+
+[boss]
+provider = "fake"
+model = "fake-model"
+
+[[employees]]
+id = "dev"
+role = "developer"
+agent = "model"
+"#;
+        let harness = harness(text, &dir).await;
+        let result = harness
+            .run_objective("Build an auth system")
+            .await
+            .expect("run");
+        assert_eq!(result.outcome, RunOutcome::Completed);
+        let tasks = harness.db().list_tasks(result.run.id).await.expect("tasks");
+        assert!(!tasks.is_empty());
+        for task in &tasks {
+            assert_eq!(task.status, TaskStatus::Completed);
+            assert!(task.agent_reported_result.is_some());
+            let sessions = harness.db().list_sessions(task.id).await.expect("sessions");
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].adapter, "model");
+            assert_eq!(sessions[0].exit_code, Some(0));
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

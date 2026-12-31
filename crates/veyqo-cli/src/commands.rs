@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
-use veyqo_agents::{program_on_path, resolve_adapter};
+use veyqo_agents::{AdapterKind, program_on_path, resolve_adapter};
 use veyqo_core::{Config, Event, Run, RunId, RunStatus, Task, TaskId};
-use veyqo_models::{provider_env, provider_for};
+use veyqo_models::{ModelRequest, provider_env, provider_for};
 use veyqo_orchestrator::{RunOutcome, RunResult};
 
 use crate::output::{
@@ -163,7 +163,14 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
         }),
         Some(provider) => {
             let model = project.config.boss.model.as_deref().unwrap_or("");
-            match provider_for(provider, project.config.boss.base_url.as_deref()) {
+            let api_key_env = project.config.boss.api_key_env.as_deref();
+            let providers = &project.config.providers;
+            match provider_for(
+                provider,
+                project.config.boss.base_url.as_deref(),
+                api_key_env,
+                providers,
+            ) {
                 Ok(_) => checks.push(Check {
                     level: CheckLevel::Ok,
                     label: "Model provider".to_owned(),
@@ -175,17 +182,13 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
                     message: error.to_string(),
                 }),
             }
-            let env = provider_env(provider);
+            let env = provider_env(provider, providers, api_key_env);
             if !env.key_vars.is_empty() {
                 let set: Vec<&str> = env
                     .key_vars
                     .iter()
-                    .copied()
-                    .filter(|name| {
-                        std::env::var(name)
-                            .map(|value| !value.trim().is_empty())
-                            .unwrap_or(false)
-                    })
+                    .map(String::as_str)
+                    .filter(|name| env_var_is_set(name))
                     .collect();
                 if !set.is_empty() {
                     checks.push(Check {
@@ -201,6 +204,12 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
                             "none of {} is set (optional for this provider)",
                             env.key_vars.join(", ")
                         ),
+                    });
+                } else {
+                    checks.push(Check {
+                        level: CheckLevel::Fail,
+                        label: "API key".to_owned(),
+                        message: format!("none of {} is set", env.key_vars.join(", ")),
                     });
                 }
             }
@@ -220,25 +229,49 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
         adapter_names.insert(employee.agent.clone());
     }
     for name in adapter_names {
-        match resolve_adapter(&name, &project.config.adapters) {
-            Ok(spec) => match spec.program {
-                None => checks.push(Check {
+        match resolve_adapter(&name, &project.config) {
+            Ok(spec) => match spec.kind {
+                AdapterKind::Fake => checks.push(Check {
                     level: CheckLevel::Ok,
                     label: format!("Adapter {name}"),
                     message: "built-in fake agent".to_owned(),
                 }),
-                Some(program) if program_on_path(&program) => checks.push(Check {
-                    level: CheckLevel::Ok,
-                    label: format!("Adapter {name}"),
-                    message: format!("program {program:?} found on PATH"),
-                }),
-                Some(program) => checks.push(Check {
+                AdapterKind::Command { program, .. } if program_on_path(&program) => {
+                    checks.push(Check {
+                        level: CheckLevel::Ok,
+                        label: format!("Adapter {name}"),
+                        message: format!("program {program:?} found on PATH"),
+                    })
+                }
+                AdapterKind::Command { program, .. } => checks.push(Check {
                     level: CheckLevel::Fail,
                     label: format!("Adapter {name}"),
                     message: format!(
                         "program {program:?} not found on PATH (install it or set adapters.{name}.command)"
                     ),
                 }),
+                AdapterKind::Model {
+                    provider,
+                    model,
+                    base_url,
+                    api_key_env,
+                } => match provider_for(
+                    &provider,
+                    base_url.as_deref(),
+                    api_key_env.as_deref(),
+                    &project.config.providers,
+                ) {
+                    Ok(_) => checks.push(Check {
+                        level: CheckLevel::Ok,
+                        label: format!("Adapter {name}"),
+                        message: format!("model {model} via provider {provider}"),
+                    }),
+                    Err(error) => checks.push(Check {
+                        level: CheckLevel::Fail,
+                        label: format!("Adapter {name}"),
+                        message: error.to_string(),
+                    }),
+                },
             },
             Err(error) => checks.push(Check {
                 level: CheckLevel::Fail,
@@ -274,6 +307,195 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
         .count();
     println!("{}", render_doctor(theme, &checks, failures, warnings));
     Ok(failures == 0)
+}
+
+fn env_var_is_set(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// List built-in and configured model providers with key status.
+pub fn cmd_model_list(project: &Project, theme: &Theme) -> anyhow::Result<()> {
+    use crate::theme::Tone;
+
+    let config = &project.config;
+    let current = config
+        .boss
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase);
+    println!("{}", theme.tone(Tone::Bold, "MODEL PROVIDERS"));
+    println!();
+    let builtins = [
+        ("fake", "offline test provider (no key)"),
+        ("openai", "OpenAI API"),
+        ("openrouter", "OpenRouter API"),
+        ("anthropic", "Anthropic Messages API (Claude)"),
+        ("gemini", "Google Gemini API"),
+        ("ollama", "local Ollama server"),
+        (
+            "openai-compatible",
+            "any OpenAI-compatible endpoint (needs base_url)",
+        ),
+    ];
+    for (name, description) in builtins {
+        let env = provider_env(name, &config.providers, None);
+        let marker = if current.as_deref() == Some(name) {
+            theme.tone(Tone::Accent, "*") + " "
+        } else {
+            "  ".to_owned()
+        };
+        println!(
+            "{marker}{}  {}",
+            theme.tone(Tone::Bold, &crate::theme::pad(name, 20)),
+            theme.tone(Tone::Muted, description)
+        );
+        print_key_status(theme, &env.key_vars, env.optional);
+    }
+    if !config.providers.is_empty() {
+        println!();
+        println!("{}", theme.tone(Tone::Bold, "CONFIGURED PROVIDERS"));
+        println!();
+        for (name, provider) in &config.providers {
+            let env = provider_env(name, &config.providers, None);
+            let marker = if current.as_deref() == Some(name.to_ascii_lowercase().as_str()) {
+                theme.tone(Tone::Accent, "*") + " "
+            } else {
+                "  ".to_owned()
+            };
+            println!(
+                "{marker}{}  {}  {}",
+                theme.tone(Tone::Bold, &crate::theme::pad(name, 20)),
+                provider.kind,
+                theme.tone(
+                    Tone::Muted,
+                    provider.base_url.as_deref().unwrap_or("(default base URL)")
+                )
+            );
+            print_key_status(theme, &env.key_vars, env.optional);
+        }
+    }
+    println!();
+    println!(
+        "{} {}",
+        theme.tone(
+            Tone::Muted,
+            "Configure [boss] provider and model in veyqo.toml, then test with:"
+        ),
+        theme.tone(Tone::Accent, "veyqo model test")
+    );
+    Ok(())
+}
+
+fn print_key_status(theme: &Theme, key_vars: &[String], optional: bool) {
+    use crate::theme::Tone;
+
+    if key_vars.is_empty() {
+        if optional {
+            println!("      {}", theme.tone(Tone::Muted, "no API key needed"));
+        }
+        return;
+    }
+    let set: Vec<&str> = key_vars
+        .iter()
+        .map(String::as_str)
+        .filter(|name| env_var_is_set(name))
+        .collect();
+    if !set.is_empty() {
+        println!(
+            "      {} {}",
+            theme.tone(Tone::Success, "✓ key set:"),
+            set.join(", ")
+        );
+    } else if optional {
+        println!(
+            "      {} no key set (optional; use {})",
+            theme.tone(Tone::Warning, "!"),
+            key_vars.join(" or ")
+        );
+    } else {
+        println!(
+            "      {} set one of: {}",
+            theme.tone(Tone::Error, "x"),
+            key_vars.join(", ")
+        );
+    }
+}
+
+/// Send a short prompt to a model provider to check the API setup.
+pub async fn cmd_model_test(
+    project: &Project,
+    provider: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+    api_key_env: Option<String>,
+    prompt: String,
+    theme: &Theme,
+) -> anyhow::Result<()> {
+    use crate::theme::Tone;
+
+    let pick = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let provider = pick(provider.as_deref())
+        .or_else(|| pick(project.config.boss.provider.as_deref()))
+        .ok_or_else(|| {
+            anyhow!(
+                "no model provider set; set [boss] provider and model in the config, or pass --provider"
+            )
+        })?;
+    let model = pick(model.as_deref())
+        .or_else(|| pick(project.config.boss.model.as_deref()))
+        .ok_or_else(|| {
+            anyhow!("no model name set; set [boss] model in the config, or pass --model")
+        })?;
+    let base_url =
+        pick(base_url.as_deref()).or_else(|| pick(project.config.boss.base_url.as_deref()));
+    let api_key_env =
+        pick(api_key_env.as_deref()).or_else(|| pick(project.config.boss.api_key_env.as_deref()));
+
+    let client = provider_for(
+        &provider,
+        base_url.as_deref(),
+        api_key_env.as_deref(),
+        &project.config.providers,
+    )?;
+    println!(
+        "{} {}",
+        theme.tone(Tone::Muted, "Testing"),
+        theme.tone(Tone::Bold, &format!("{provider} / {model}"))
+    );
+    let response = client
+        .generate(ModelRequest {
+            model,
+            system: None,
+            prompt,
+            temperature: None,
+            max_tokens: Some(64),
+            json_response: false,
+        })
+        .await?;
+    println!(
+        "{} {}",
+        theme.tone(Tone::Success, "✓ Model replied"),
+        theme.tone(Tone::Muted, &format!("(model {})", response.model))
+    );
+    let reply = response.text.trim();
+    let reply: String = reply.chars().take(600).collect();
+    if !reply.is_empty() {
+        println!("{}", reply);
+    }
+    if let Some(usage) = response.usage
+        && let Some(total) = usage.total_tokens
+    {
+        println!("{}", theme.tone(Tone::Muted, &format!("Tokens: {total}")));
+    }
+    Ok(())
 }
 
 /// Show a short overview of stored runs.

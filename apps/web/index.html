@@ -46,6 +46,10 @@
           <span class="live-dot" aria-hidden="true"></span>
           <span id="live-label">Connecting</span>
         </span>
+        <button id="setup-btn" class="btn btn-ghost" type="button" title="AI setup">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.8v2.1M10 15.1v2.1M2.8 10h2.1M15.1 10h2.1M4.9 4.9l1.5 1.5M13.6 13.6l1.5 1.5M15.1 4.9l-1.5 1.5M6.4 13.6l-1.5 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span class="wide-only">Setup</span>
+        </button>
         <button id="refresh-btn" class="btn btn-ghost" type="button" title="Refresh now">
           <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span class="wide-only">Refresh</span>
@@ -110,6 +114,28 @@
         <button id="run-submit" type="submit" class="btn btn-primary">Start run</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- AI setup dialog -->
+  <dialog id="setup-dialog" class="dialog dialog-wide">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow">AI setup</p>
+        <h2>Planner, providers, and team</h2>
+      </div>
+      <button type="button" class="icon-btn" data-close="setup-dialog" aria-label="Close">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p class="muted">Edit <code>veyqo.toml</code> and set environment variables to change these settings. API keys never reach this page.</p>
+    <div id="setup-body" class="setup-body">
+      <p class="muted">Loading setup…</p>
+    </div>
+    <div class="dialog-actions setup-actions">
+      <span id="setup-test-result" class="setup-result" role="status"></span>
+      <button type="button" class="btn btn-ghost" data-close="setup-dialog">Close</button>
+      <button id="setup-test-btn" type="button" class="btn btn-primary">Test model</button>
+    </div>
   </dialog>
 
   <!-- Confirm dialog -->

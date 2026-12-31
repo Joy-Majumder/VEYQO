@@ -58,6 +58,7 @@ const state = {
   eventIds: new Set(),
   employees: [],
   project: null,
+  setup: null,
   tab: 'overview',
   stream: null,
   live: false,
@@ -231,6 +232,7 @@ async function enterApp() {
   $('#login-view').hidden = true;
   $('#app-view').hidden = false;
   await loadTeam();
+  await loadSetup().catch(() => {});
   await loadRuns();
   if (!state.selectedId || !state.runs.some((item) => item.run.id === state.selectedId)) {
     state.selectedId = state.runs[0]?.run.id ?? null;
@@ -276,6 +278,194 @@ async function loadTeam() {
   state.project = data.project || null;
   $('#project-name').textContent = state.project?.name || 'project';
   $('#project-name').title = state.project?.name || '';
+}
+
+async function loadSetup() {
+  state.setup = await api('/setup');
+  if (state.project && state.setup.project) {
+    state.project = { ...state.project, ...state.setup.project };
+  }
+  if (state.detail) renderMain();
+}
+
+function keyStatus(items, optional) {
+  if (!items || !items.length) {
+    return optional
+      ? '<span class="pill" data-tone="muted">No key needed</span>'
+      : '<span class="pill" data-tone="bad">Key needed</span>';
+  }
+  const set = items.filter((item) => item.set);
+  if (set.length) {
+    return `<span class="pill" data-tone="ok">Key set</span> <span class="muted small"><code>${esc(set.map((item) => item.name).join(', '))}</code></span>`;
+  }
+  if (optional) {
+    return `<span class="pill" data-tone="muted">Key optional</span> <span class="muted small"><code>${esc(items.map((item) => item.name).join(', '))}</code></span>`;
+  }
+  return `<span class="pill" data-tone="bad">Key missing</span> <span class="muted small"><code>${esc(items.map((item) => item.name).join(', '))}</code></span>`;
+}
+
+function keyEntries(names, set) {
+  const selected = new Set(set || []);
+  return (names || []).map((name) => ({ name, set: selected.has(name) }));
+}
+
+function plannerSummary() {
+  const planner = state.setup?.planner;
+  if (!planner) return 'Unknown';
+  if (planner.mode !== 'model') {
+    return '<span class="muted">Deterministic plan (no model provider)</span>';
+  }
+  const ready = planner.ready
+    ? '<span class="pill" data-tone="ok">Ready</span>'
+    : '<span class="pill" data-tone="bad">Not ready</span>';
+  return `<code>${esc(planner.provider)}</code> · <code>${esc(planner.model)}</code> ${ready}`;
+}
+
+function renderSetup() {
+  const body = $('#setup-body');
+  const setup = state.setup;
+  if (!setup) {
+    body.innerHTML = '<p class="muted">Setup is not loaded yet.</p>';
+    return;
+  }
+  const planner = setup.planner || {};
+  const parts = [];
+
+  const planner_facts = [];
+  if (planner.mode === 'model') {
+    planner_facts.push(`<dt>Provider</dt><dd><code>${esc(planner.provider)}</code></dd>`);
+    planner_facts.push(`<dt>Model</dt><dd><code>${esc(planner.model)}</code></dd>`);
+    if (planner.base_url) {
+      planner_facts.push(`<dt>Base URL</dt><dd><code>${esc(planner.base_url)}</code></dd>`);
+    }
+    planner_facts.push(
+      `<dt>API key</dt><dd>${keyStatus(keyEntries(planner.key_vars, planner.key_set), planner.key_optional)}</dd>`
+    );
+    planner_facts.push(
+      `<dt>Status</dt><dd>${
+        planner.ready
+          ? '<span class="pill" data-tone="ok">Ready</span>'
+          : `<span class="pill" data-tone="bad">Not ready</span><br><span class="muted small">${esc(planner.error || '')}</span>`
+      }</dd>`
+    );
+  } else {
+    planner_facts.push(
+      '<dt>Mode</dt><dd>Deterministic plan. No model API is used for planning.</dd>'
+    );
+    planner_facts.push(
+      '<dt>Tip</dt><dd class="muted">Set <code>[boss]</code> <code>provider</code> and <code>model</code> in <code>veyqo.toml</code> to plan with a model.</dd>'
+    );
+  }
+  parts.push(`<section class="setup-section" aria-label="Planner">
+    <details class="setup-det" open>
+      <summary><span class="setup-title">Planner</span>${plannerSummary()}</summary>
+      <dl class="facts">${planner_facts.join('')}</dl>
+    </details>
+  </section>`);
+
+  const providers = (setup.providers || [])
+    .map((provider) => {
+      const current = planner.mode === 'model' && planner.provider === provider.name;
+      const entries = keyEntries(provider.key_vars, provider.key_set);
+      const source = provider.source === 'config' ? '<span class="chip">veyqo.toml</span>' : '';
+      return `<li class="setup-row">
+        <span class="setup-row-main">
+          <span class="team-name">${esc(provider.name)}${current ? ' <span class="pill" data-tone="active">current</span>' : ''}</span> ${source}<br>
+          <span class="team-role">${esc(provider.kind)}${provider.base_url ? ` · <code>${esc(provider.base_url)}</code>` : ''}${provider.description ? ` · ${esc(provider.description)}` : ''}</span><br>
+          ${keyStatus(entries, provider.key_optional)}
+        </span>
+      </li>`;
+    })
+    .join('');
+  parts.push(`<section class="setup-section" aria-label="Model providers">
+    <details class="setup-det">
+      <summary><span class="setup-title">Model providers</span><span class="muted small">${(setup.providers || []).length} available</span></summary>
+      <p class="muted small">Edit <code>veyqo.toml</code> to add <code>[providers.&lt;name&gt;]</code> for any OpenAI-compatible, Anthropic, or Gemini API. Set the key in the named environment variable.</p>
+      <ul class="team">${providers}</ul>
+    </details>
+  </section>`);
+
+  const adapters = (setup.adapters || [])
+    .map(
+      (adapter) => `<li>
+        <span><span class="team-name">${esc(adapter.name)}</span><br><span class="team-role">${esc(adapter.kind)}${adapter.detail ? ` · ${esc(adapter.detail)}` : ''}</span></span>
+        ${
+          adapter.ready
+            ? '<span class="pill" data-tone="ok">Ready</span>'
+            : `<span class="pill" data-tone="bad">Not ready</span>`
+        }
+      </li>`
+    )
+    .join('');
+  const adapterErrors = (setup.adapters || [])
+    .filter((adapter) => adapter.error)
+    .map(
+      (adapter) => `<p class="setup-error"><strong>${esc(adapter.name)}:</strong> ${esc(adapter.error)}</p>`
+    )
+    .join('');
+  parts.push(`<section class="setup-section" aria-label="Adapters">
+    <details class="setup-det">
+      <summary><span class="setup-title">Team adapters</span><span class="muted small">${(setup.adapters || []).length} in use</span></summary>
+      <p class="muted small">An employee with <code>agent = "model"</code> uses the Boss model. Use <code>[adapters.&lt;name&gt;] provider</code> and <code>model</code> for a model-backed employee.</p>
+      <ul class="team">${adapters}</ul>
+      ${adapterErrors}
+    </details>
+  </section>`);
+
+  const commands = setup.project?.verification_commands || [];
+  parts.push(`<section class="setup-section" aria-label="Verification">
+    <details class="setup-det">
+      <summary><span class="setup-title">Verification</span><span class="muted small">${commands.length ? `${commands.length} command(s)` : 'none configured'}</span></summary>
+      ${commands.length ? `<ul class="setup-commands">${commands.map((command) => `<li><code>${esc(command)}</code></li>`).join('')}</ul>` : '<p class="muted small">Add <code>[verification] commands</code> in <code>veyqo.toml</code> so the harness can check results.</p>'}
+    </details>
+  </section>`);
+
+  body.innerHTML = parts.join('');
+}
+
+async function openSetup() {
+  const dialog = $('#setup-dialog');
+  const result = $('#setup-test-result');
+  result.textContent = '';
+  result.dataset.tone = '';
+  $('#setup-body').innerHTML = '<p class="muted">Loading setup…</p>';
+  dialog.showModal();
+  try {
+    await loadSetup();
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) {
+      $('#setup-body').innerHTML = `<p class="setup-error">${esc(error.message || 'Could not load setup.')}</p>`;
+    }
+    return;
+  }
+  renderSetup();
+}
+
+async function testModel() {
+  const button = $('#setup-test-btn');
+  const result = $('#setup-test-result');
+  if (button.disabled) return;
+  button.disabled = true;
+  button.textContent = 'Testing…';
+  result.textContent = 'Contacting the model provider…';
+  result.dataset.tone = '';
+  try {
+    const data = await api('/setup/test-model', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    const reply = data.reply ? `“${data.reply}”` : 'no text';
+    result.textContent = `✓ ${data.provider} / ${data.model} replied in ${data.latency_ms} ms: ${reply}`;
+    result.dataset.tone = 'ok';
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 401)) {
+      result.textContent = `✗ ${error.message || 'Model test failed.'}`;
+      result.dataset.tone = 'bad';
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Test model';
+  }
 }
 
 async function loadRuns() {
@@ -612,6 +802,7 @@ function renderOverview(detail) {
     <div class="stats">${stats}${queued ? `<span class="stat"><span class="stat-num">${queued}</span><span class="stat-label">queued</span></span>` : ''}${cancelled ? `<span class="stat"><span class="stat-num">${cancelled}</span><span class="stat-label">cancelled</span></span>` : ''}</div>
     <dl class="facts">
       <dt>Boss</dt><dd>${esc(state.project?.boss || 'boss')}</dd>
+      <dt>Planner</dt><dd>${plannerSummary()}</dd>
       <dt>Workspace</dt><dd><code>${esc(state.project?.workspace || './workspace')}</code></dd>
       <dt>Verification</dt><dd>${verificationText()}</dd>
     </dl>
@@ -1047,6 +1238,8 @@ function wireEvents() {
     }
   });
 
+  $('#setup-btn').addEventListener('click', openSetup);
+  $('#setup-test-btn').addEventListener('click', testModel);
   $('#new-run-btn').addEventListener('click', openRunDialog);
   $('#empty-state').addEventListener('click', (event) => {
     if (event.target.closest('[data-action="new-run"]')) openRunDialog();

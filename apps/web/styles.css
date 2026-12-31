@@ -1311,6 +1311,108 @@ textarea:focus-visible {
   margin: 10px 0 0;
 }
 
+/* ---------- AI setup ---------- */
+
+.dialog-wide {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.setup-section {
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.setup-det summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.setup-det summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-det summary::before {
+  content: '\25B8';
+  color: var(--ink-3);
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+
+.setup-det[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.setup-title {
+  margin-right: auto;
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.setup-det > :not(summary) {
+  margin-bottom: 12px;
+}
+
+.setup-det .team li {
+  align-items: flex-start;
+}
+
+.setup-row-main {
+  min-width: 0;
+}
+
+.setup-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.setup-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.setup-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.setup-result {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.setup-result[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.setup-result[data-tone="bad"] {
+  color: var(--bad);
+}
+
 /* ---------- Toast ---------- */
 
 .toast {
@@ -1403,9 +1505,14 @@ textarea:focus-visible {
     display: none;
   }
 
+  #setup-btn,
   #refresh-btn,
   #signout-btn {
     padding: 0 9px;
+  }
+
+  .setup-body {
+    max-height: none;
   }
 
   .live {

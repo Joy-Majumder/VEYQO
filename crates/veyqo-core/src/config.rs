@@ -41,9 +41,23 @@ pub struct Config {
     pub server: ServerConfig,
     /// Extra agent adapters, keyed by adapter name.
     pub adapters: BTreeMap<String, AdapterConfig>,
+    /// Extra model providers, keyed by provider name.
+    pub providers: BTreeMap<String, ProviderConfig>,
     /// Commands the harness runs to verify task results.
     pub verification: VerificationConfig,
 }
+
+/// Built-in model provider kinds and aliases.
+const BUILTIN_PROVIDER_KINDS: &[&str] = &[
+    "fake",
+    "openai",
+    "openrouter",
+    "ollama",
+    "anthropic",
+    "gemini",
+    "openai-compatible",
+    "custom",
+];
 
 impl Config {
     /// Load and validate a configuration file.
@@ -71,10 +85,28 @@ impl Config {
         self.server.validate()?;
         self.verification.validate()?;
 
+        for (name, provider) in &self.providers {
+            require_text("provider name", name).map_err(HarnessError::Config)?;
+            provider.validate(name)?;
+        }
+        if let Some(provider) = &self.boss.provider
+            && !self.provider_is_known(provider)
+        {
+            return Err(HarnessError::Config(format!(
+                "boss.provider {provider:?} is not a known provider; use a built-in kind or add [providers.{provider}]"
+            )));
+        }
+
         for (name, adapter) in &self.adapters {
             require_text("adapter name", name).map_err(HarnessError::Config)?;
-            require_text(&format!("adapters.{name}.command"), &adapter.command)
-                .map_err(HarnessError::Config)?;
+            adapter.validate(name)?;
+            if let Some(provider) = &adapter.provider
+                && !self.provider_is_known(provider)
+            {
+                return Err(HarnessError::Config(format!(
+                    "adapters.{name}.provider {provider:?} is not a known provider; use a built-in kind or add [providers.{provider}]"
+                )));
+            }
         }
 
         if self.workforce.max_concurrent_agents > self.workforce.max_employees {
@@ -105,6 +137,17 @@ impl Config {
         }
 
         Ok(())
+    }
+
+    /// Return true for a built-in provider kind or a configured provider name.
+    pub fn provider_is_known(&self, name: &str) -> bool {
+        let name = name.trim();
+        let normalized = name.to_ascii_lowercase();
+        BUILTIN_PROVIDER_KINDS.contains(&normalized.as_str())
+            || self
+                .providers
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case(name))
     }
 }
 
@@ -154,8 +197,10 @@ pub struct BossConfig {
     pub provider: Option<String>,
     /// Model name, if the Boss uses a hosted model.
     pub model: Option<String>,
-    /// Base URL for an OpenAI-compatible model API.
+    /// Base URL for the model API, overriding the provider default.
     pub base_url: Option<String>,
+    /// Environment variable that holds the provider API key.
+    pub api_key_env: Option<String>,
 }
 
 impl Default for BossConfig {
@@ -166,6 +211,7 @@ impl Default for BossConfig {
             provider: None,
             model: None,
             base_url: None,
+            api_key_env: None,
         }
     }
 }
@@ -187,6 +233,9 @@ impl BossConfig {
         }
         if let Some(base_url) = &self.base_url {
             require_text("boss.base_url", base_url).map_err(HarnessError::Config)?;
+        }
+        if let Some(api_key_env) = &self.api_key_env {
+            require_text("boss.api_key_env", api_key_env).map_err(HarnessError::Config)?;
         }
         Ok(())
     }
@@ -417,18 +466,123 @@ impl ServerConfig {
     }
 }
 
-/// One agent adapter that runs an external command.
+/// One model provider definition for an API that is not built in.
 ///
-/// Use `{prompt}` in `args` to pass the task prompt as an argument. If no
-/// argument contains `{prompt}`, the harness sends the prompt on stdin.
+/// ```toml
+/// [providers.my-api]
+/// kind = "openai-compatible"
+/// base_url = "https://api.example.com/v1"
+/// api_key_env = "MY_API_KEY"
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConfig {
+    /// Provider kind: `openai`, `openrouter`, `ollama`, `anthropic`,
+    /// `gemini`, or `openai-compatible`.
+    pub kind: String,
+    /// API base URL. Required for `openai-compatible` providers.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// Environment variable that holds the API key.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+impl ProviderConfig {
+    fn validate(&self, name: &str) -> Result<(), HarnessError> {
+        let kind = self.kind.trim().to_ascii_lowercase();
+        if !BUILTIN_PROVIDER_KINDS.contains(&kind.as_str()) || kind == "fake" {
+            return Err(HarnessError::Config(format!(
+                "providers.{name}.kind {kind:?} is not supported; use openai, openrouter, ollama, anthropic, gemini, or openai-compatible"
+            )));
+        }
+        if let Some(base_url) = &self.base_url {
+            require_text(&format!("providers.{name}.base_url"), base_url)
+                .map_err(HarnessError::Config)?;
+        }
+        if matches!(kind.as_str(), "openai-compatible" | "custom") && self.base_url.is_none() {
+            return Err(HarnessError::Config(format!(
+                "providers.{name}.base_url is required for kind {kind:?}"
+            )));
+        }
+        if let Some(api_key_env) = &self.api_key_env {
+            require_text(&format!("providers.{name}.api_key_env"), api_key_env)
+                .map_err(HarnessError::Config)?;
+        }
+        Ok(())
+    }
+}
+
+/// One agent adapter: an external command or a model-backed employee.
+///
+/// For a command adapter, use `{prompt}` in `args` to pass the task prompt as
+/// an argument. If no argument contains `{prompt}`, the harness sends the
+/// prompt on stdin. For a model adapter, set `provider` and `model` instead of
+/// `command`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdapterConfig {
-    /// Program to run. It is looked up on `PATH`.
+    /// Program to run. It is looked up on `PATH`. Empty for model adapters.
+    #[serde(default)]
     pub command: String,
     /// Arguments for one run. `{prompt}` and `{workspace}` are replaced.
     #[serde(default)]
     pub args: Vec<String>,
+    /// Model provider name for a model adapter.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Model name for a model adapter.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Base URL override for a model adapter.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// API key environment variable for a model adapter.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+impl AdapterConfig {
+    fn validate(&self, name: &str) -> Result<(), HarnessError> {
+        let provider = self
+            .provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let command = self.command.trim();
+        if provider.is_some() && !command.is_empty() {
+            return Err(HarnessError::Config(format!(
+                "adapters.{name}: use either command or provider/model, not both"
+            )));
+        }
+        match provider {
+            Some(provider) => {
+                require_text(&format!("adapters.{name}.provider"), provider)
+                    .map_err(HarnessError::Config)?;
+                match self.model.as_deref().map(str::trim) {
+                    Some(model) if !model.is_empty() => {}
+                    _ => {
+                        return Err(HarnessError::Config(format!(
+                            "adapters.{name}.model is required when provider is set"
+                        )));
+                    }
+                }
+            }
+            None => {
+                require_text(&format!("adapters.{name}.command"), &self.command)
+                    .map_err(HarnessError::Config)?;
+            }
+        }
+        if let Some(base_url) = &self.base_url {
+            require_text(&format!("adapters.{name}.base_url"), base_url)
+                .map_err(HarnessError::Config)?;
+        }
+        if let Some(api_key_env) = &self.api_key_env {
+            require_text(&format!("adapters.{name}.api_key_env"), api_key_env)
+                .map_err(HarnessError::Config)?;
+        }
+        Ok(())
+    }
 }
 
 /// Harness-run verification commands.
@@ -623,6 +777,15 @@ agent = "fake"
     }
 
     #[test]
+    fn example_configs_are_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for example in ["basic-agent/veyqo.toml", "multi-agent/veyqo.toml"] {
+            Config::load(root.join(example))
+                .unwrap_or_else(|error| panic!("examples/{example} is invalid: {error}"));
+        }
+    }
+
+    #[test]
     fn adapters_and_verification_parse() {
         let text = r#"
 [boss]
@@ -649,6 +812,56 @@ commands = ["cargo test"]
         assert_eq!(adapter.command, "my-agent");
         assert_eq!(adapter.args, vec!["run", "{prompt}"]);
         assert_eq!(config.verification.commands, vec!["cargo test"]);
+    }
+
+    #[test]
+    fn named_providers_and_model_adapters_parse() {
+        let text = r#"
+[boss]
+provider = "deepseek"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[providers.deepseek]
+kind = "openai-compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[[employees]]
+id = "dev"
+role = "developer"
+agent = "writer"
+
+[adapters.writer]
+provider = "anthropic"
+model = "claude-sonnet-4"
+"#;
+        let config = Config::from_toml_str(text).expect("valid config");
+        assert!(config.provider_is_known("deepseek"));
+        assert!(config.provider_is_known("anthropic"));
+        assert_eq!(config.providers["deepseek"].kind, "openai-compatible");
+        assert_eq!(
+            config.adapters["writer"].model.as_deref(),
+            Some("claude-sonnet-4")
+        );
+
+        // A provider table needs a supported kind and a base URL when needed.
+        assert!(Config::from_toml_str("[providers.x]\nkind = \"nope\"\n").is_err());
+        assert!(Config::from_toml_str("[providers.x]\nkind = \"openai-compatible\"\n").is_err());
+        // A model adapter needs a model, and the provider must be known.
+        assert!(Config::from_toml_str("[adapters.x]\nprovider = \"openai\"\n").is_err());
+        assert!(
+            Config::from_toml_str("[adapters.x]\nprovider = \"missing\"\nmodel = \"m\"\n").is_err()
+        );
+        // Unknown boss providers are rejected during validation.
+        assert!(Config::from_toml_str("[boss]\nprovider = \"missing\"\nmodel = \"m\"\n").is_err());
+        // An adapter cannot use both command and provider.
+        assert!(
+            Config::from_toml_str(
+                "[adapters.x]\ncommand = \"agent\"\nprovider = \"openai\"\nmodel = \"m\"\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]

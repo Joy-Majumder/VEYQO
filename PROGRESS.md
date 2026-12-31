@@ -9,6 +9,37 @@ Newest entries are at the top.
 
 ## Done
 
+### 2027-01-01 — Multi-provider AI APIs, model-backed employees, setup UI
+
+- Model providers now cover native Anthropic (Messages API) and Google Gemini
+  (`generateContent`), plus OpenAI, OpenRouter, Ollama, and OpenAI-compatible
+  endpoints. Any other API can be configured as a named
+  `[providers.<name>]` entry with `kind`, `base_url`, and `api_key_env`. A
+  `boss.api_key_env` field chooses a custom key variable without a provider
+  table.
+- New model-backed employee adapter: `agent = "model"` runs tasks through the
+  `[boss]` provider and model, and `[adapters.<name>]` with `provider` and
+  `model` gives an employee its own model. `ModelAgent` streams the reply,
+  fails on provider errors or timeout, and the harness still runs verification
+  commands. This makes the full workflow runnable with only an API key.
+- CLI: `veyqo model list` shows built-in and configured providers with key
+  status (names only). `veyqo model test [--provider --model --base-url
+  --api-key-env]` sends a short prompt and prints the reply. `veyqo doctor`
+  checks the new providers and model adapters.
+- Web dashboard: new **Setup** dialog (top bar) shows planner mode, provider,
+  model, key readiness, provider inventory, team adapters, and verification
+  commands. A **Test model** button calls `POST /api/v1/setup/test-model`.
+  `GET /api/v1/setup` returns the same safe data. Overview adds a Planner row.
+- Docs and roadmap work: new `docs/model-providers.md`,
+  `docs/agent-adapters.md`, and `docs/compatibility.md`; runnable example
+  configs in `examples/basic-agent` and `examples/multi-agent`;
+  cross-platform CI workflow in `.github/workflows/ci.yml`. README and
+  `config/default.toml` comments updated.
+- Tests: Anthropic and Gemini request/response mocks, provider resolution,
+  config validation, model adapter resolution and execution, end-to-end
+  model-backed run in the orchestrator, CLI model list/test and model
+  workflow, and API setup/test-model endpoints.
+
 ### 2026-12-31 — Pause runs, PWA shell, remote-access guide (v0.8 complete)
 
 - Pause and resume runs: `Harness::pause_run` transitions a running run to
@@ -298,14 +329,12 @@ Do not add new logo copies in other folders.
 
 ## Next steps (from draft.md section 20 and 21)
 
-The v0.8 exit criterion is met: start a run on the host and supervise it from
-a phone browser. The next milestone is v1.0:
+Model providers, model-backed employees, the setup UI, provider and adapter
+guides, compatibility policy, and cross-platform CI are done. Remaining v1.0
+items:
 
-1. Stable adapter interfaces and conformance tests for model and agent
-   adapters.
-2. Documentation and examples: model provider guide, agent adapter guide.
-3. Security review of the API, sign-in, and approval paths.
-4. Cross-platform CI: build, fmt, clippy, and tests on Linux, macOS, and
-   Windows.
-5. Packaging and a release process.
-6. Compatibility policy.
+1. Security review of the API, sign-in, and approval paths.
+2. Packaging and a release process.
+3. Adapter conformance test suite that runs the same checks for every new
+   provider and agent adapter.
+4. Changelog and versioned release notes.

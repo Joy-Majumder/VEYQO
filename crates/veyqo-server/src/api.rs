@@ -1,8 +1,8 @@
 //! JSON API handlers and the live event stream.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::convert::Infallible;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -13,7 +13,9 @@ use chrono::{DateTime, Utc};
 use futures::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use veyqo_core::{Event, Run, RunId, Task, TaskId, TaskStatus, VERSION};
+use veyqo_agents::{AdapterKind, program_on_path, resolve_adapter};
+use veyqo_core::{Config, Event, Run, RunId, Task, TaskId, TaskStatus, VERSION};
+use veyqo_models::{ModelRequest, provider_env, provider_for};
 use veyqo_orchestrator::{Harness, employees_from_config, render_report};
 
 use crate::auth::{authorize, check_origin};
@@ -286,6 +288,276 @@ pub(crate) async fn list_employees(
             "boss": config.boss.name,
             "verification_commands": config.verification.commands,
         },
+    })))
+}
+
+fn env_var_is_set(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn set_key_vars(key_vars: &[String]) -> Vec<String> {
+    key_vars
+        .iter()
+        .filter(|name| env_var_is_set(name))
+        .cloned()
+        .collect()
+}
+
+fn planner_info(config: &Config) -> Value {
+    let Some(provider) = config
+        .boss
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return json!({
+            "mode": "deterministic",
+            "provider": null,
+            "model": null,
+            "base_url": null,
+            "ready": true,
+            "error": null,
+            "key_vars": [],
+            "key_set": [],
+            "key_optional": true,
+        });
+    };
+    let model = config.boss.model.clone().unwrap_or_default();
+    let api_key_env = config.boss.api_key_env.as_deref();
+    let env = provider_env(provider, &config.providers, api_key_env);
+    let key_set = set_key_vars(&env.key_vars);
+    let (ready, error) = match provider_for(
+        provider,
+        config.boss.base_url.as_deref(),
+        api_key_env,
+        &config.providers,
+    ) {
+        Ok(_) => (true, None),
+        Err(error) => (false, Some(error.to_string())),
+    };
+    json!({
+        "mode": "model",
+        "provider": provider,
+        "model": model,
+        "base_url": config.boss.base_url,
+        "ready": ready,
+        "error": error,
+        "key_vars": env.key_vars,
+        "key_set": key_set,
+        "key_optional": env.optional,
+    })
+}
+
+fn adapter_info(name: &str, config: &Config) -> Value {
+    match resolve_adapter(name, config) {
+        Ok(spec) => match spec.kind {
+            AdapterKind::Fake => json!({
+                "name": name,
+                "kind": "fake",
+                "detail": "built-in fake agent",
+                "ready": true,
+                "error": null,
+            }),
+            AdapterKind::Command { program, .. } => {
+                let found = program_on_path(&program);
+                json!({
+                    "name": name,
+                    "kind": "command",
+                    "detail": program,
+                    "ready": found,
+                    "error": (!found).then(|| format!("program {program:?} not found on PATH")),
+                })
+            }
+            AdapterKind::Model {
+                provider,
+                model,
+                base_url,
+                api_key_env,
+            } => match provider_for(
+                &provider,
+                base_url.as_deref(),
+                api_key_env.as_deref(),
+                &config.providers,
+            ) {
+                Ok(_) => json!({
+                    "name": name,
+                    "kind": "model",
+                    "detail": format!("{model} via {provider}"),
+                    "ready": true,
+                    "error": null,
+                }),
+                Err(error) => json!({
+                    "name": name,
+                    "kind": "model",
+                    "detail": format!("{model} via {provider}"),
+                    "ready": false,
+                    "error": error.to_string(),
+                }),
+            },
+        },
+        Err(error) => json!({
+            "name": name,
+            "kind": "unknown",
+            "detail": "",
+            "ready": false,
+            "error": error.to_string(),
+        }),
+    }
+}
+
+fn provider_inventory(config: &Config) -> Vec<Value> {
+    let mut entries = Vec::new();
+    let builtins = [
+        ("fake", "offline test provider"),
+        ("openai", "OpenAI API"),
+        ("openrouter", "OpenRouter API"),
+        ("anthropic", "Anthropic Messages API"),
+        ("gemini", "Google Gemini API"),
+        ("ollama", "local Ollama server"),
+        ("openai-compatible", "any OpenAI-compatible endpoint"),
+    ];
+    for (name, description) in builtins {
+        let env = provider_env(name, &config.providers, None);
+        entries.push(json!({
+            "name": name,
+            "kind": name,
+            "source": "builtin",
+            "description": description,
+            "base_url": null,
+            "key_vars": env.key_vars,
+            "key_set": set_key_vars(&env.key_vars),
+            "key_optional": env.optional,
+        }));
+    }
+    for (name, provider) in &config.providers {
+        let env = provider_env(name, &config.providers, None);
+        entries.push(json!({
+            "name": name,
+            "kind": provider.kind,
+            "source": "config",
+            "description": "configured in veyqo.toml",
+            "base_url": provider.base_url,
+            "key_vars": env.key_vars,
+            "key_set": set_key_vars(&env.key_vars),
+            "key_optional": env.optional,
+        }));
+    }
+    entries
+}
+
+/// `GET /api/v1/setup` — safe view of the planner, providers, and adapters.
+///
+/// It reports environment variable names and whether they are set. It never
+/// returns key values.
+pub(crate) async fn setup_info(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    let config = state.config();
+    let mut names = BTreeSet::new();
+    if !config.boss.agent.trim().is_empty() {
+        names.insert(config.boss.agent.clone());
+    }
+    for employee in config.employees.iter().filter(|entry| entry.enabled) {
+        names.insert(employee.agent.clone());
+    }
+    let adapters: Vec<Value> = names
+        .iter()
+        .map(|name| adapter_info(name, config))
+        .collect();
+    let employees = employees_from_config(config);
+    Ok(Json(json!({
+        "planner": planner_info(config),
+        "providers": provider_inventory(config),
+        "adapters": adapters,
+        "employees": employees,
+        "project": {
+            "name": config.project.name,
+            "workspace": config.project.workspace,
+            "boss": config.boss.name,
+            "verification_commands": config.verification.commands,
+        },
+    })))
+}
+
+/// Request body for `POST /api/v1/setup/test-model`.
+#[derive(Deserialize, Default)]
+pub(crate) struct TestModelRequest {
+    #[serde(default)]
+    prompt: Option<String>,
+}
+
+/// `POST /api/v1/setup/test-model` — send a short prompt to the planner model.
+pub(crate) async fn test_model(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<TestModelRequest>,
+) -> Result<Json<Value>, ApiError> {
+    authorize(&state, &headers)?;
+    check_origin(&headers)?;
+    let config = state.config();
+    let Some(provider) = config
+        .boss
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Err(ApiError::bad_request(
+            "no model provider is configured; set [boss] provider and model in veyqo.toml",
+        ));
+    };
+    let Some(model) = config
+        .boss
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Err(ApiError::bad_request(
+            "boss.model is required when boss.provider is set",
+        ));
+    };
+    let client = provider_for(
+        provider,
+        config.boss.base_url.as_deref(),
+        config.boss.api_key_env.as_deref(),
+        &config.providers,
+    )
+    .map_err(|error| match error {
+        veyqo_core::HarnessError::Config(message) => ApiError::bad_request(message),
+        other => ApiError::from(other),
+    })?;
+    let prompt = body
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Reply with one short sentence that confirms the connection works.");
+    let prompt: String = prompt.chars().take(500).collect();
+    let started = Instant::now();
+    let response = client
+        .generate(ModelRequest {
+            model: model.to_owned(),
+            system: None,
+            prompt,
+            temperature: None,
+            max_tokens: Some(64),
+            json_response: false,
+        })
+        .await?;
+    let reply: String = response.text.trim().chars().take(600).collect();
+    Ok(Json(json!({
+        "ok": true,
+        "provider": provider,
+        "model": response.model,
+        "reply": reply,
+        "latency_ms": started.elapsed().as_millis() as u64,
+        "usage": response.usage,
     })))
 }
 

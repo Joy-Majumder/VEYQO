@@ -220,6 +220,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/tasks", get(api::list_tasks))
         .route("/api/v1/tasks/{id}", get(api::get_task))
         .route("/api/v1/employees", get(api::list_employees))
+        .route("/api/v1/setup", get(api::setup_info))
+        .route("/api/v1/setup/test-model", post(api::test_model))
         .route("/api/v1/approvals", get(api::list_approvals))
         .route(
             "/api/v1/approvals/{task_id}/decision",
