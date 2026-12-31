@@ -9,6 +9,58 @@ Newest entries are at the top.
 
 ## Done
 
+### 2026-12-31 — Web dashboard and server (draft v0.8 start)
+
+- New crate `veyqo-server` (Axum): JSON API under `/api/v1` (health, auth
+  session, runs list/create/get/cancel/resume, tasks, employees, approvals +
+  decisions, reports, events) and a Server-Sent Events stream per run that
+  replays after a cursor. Static web client and assets are embedded in the
+  binary; assets are served with a strict CSP and no external requests.
+- Auth: random 64-hex token printed by `veyqo server start` (or
+  `VEYQO_SERVER_TOKEN`), browser sign-in sets an HttpOnly SameSite=Strict
+  cookie (12 h, revocable, in-memory sessions), `Authorization: Bearer` for
+  scripts, sign-in rate limit (5 failures, 30 s lockout), same-origin check
+  on browser writes, no auth on `/api/v1/health` only.
+- New responsive browser dashboard in `apps/web/` (plain HTML/CSS/JS, no
+  build step, light and dark themes): sign-in screen, runs sidebar, New run
+  dialog, Overview (approval cards, progress bar, task counts, team, run
+  details), Tasks (claim / observed / verification evidence / error),
+  live Events timeline, Report tab, approve, reject with confirm dialog,
+  cancel, resume, copy report, live badge with reconnect and a 12 s polling
+  fallback. Mobile layout stacks the run cards and collapses the top bar.
+  PWA manifest uses the logo file from `assets/logo/`.
+- CLI: `veyqo server start [--port N] [--bind ADDR]`, `veyqo server status`,
+  `veyqo server stop`. The server record lives in `.veyqo/server.json`
+  (pid and URL). Non-loopback binds require `[server] remote_access` other
+  than `disabled`; a second start on a live server is refused. Config
+  comments for `[server]` updated in `config/default.toml`.
+- `veyqo-orchestrator`: split `run_objective` into `create_run` and
+  `plan_and_execute` so the API can return a run ID before planning starts.
+- Tests: 5 server API tests (auth, CSRF, run flow with verification, approval
+  approve/reject, SSE delivery, assets). `cargo test --workspace` passes
+  (108 tests), `cargo fmt --all -- --check` and clippy pass.
+- Checked in a real headless Chrome via CDP at 1400×900 and 390×844, light
+  and dark themes: sign-in, run switching, all tabs, approve without reload,
+  reject confirm, new run live to completed, no horizontal overflow on
+  mobile, no browser errors besides the expected 401 before sign-in.
+- Checked CLI server flow on a real project: generated token print, status,
+  stop, duplicate-start refusal, non-loopback bind refusal, unauthenticated
+  401 and bearer access.
+
+### 2026-12-31 — TUI visuals and clearer config errors
+
+- Redesigned `tui/render.rs` visuals: header bar with a reversed VEYQO
+  brand block, reversed active tab and status badges, a segmented task
+  progress bar, colored task-count chips, a rule divider, task cards with a
+  status-colored spine, and an event timeline with colored bullets. ASCII
+  fallbacks apply when Unicode is off. Footer hints drop low-priority keys
+  when the terminal is narrow.
+- `veyqo` now says `no config file at <path>; run `veyqo init` ...` when
+  `veyqo.toml` is missing, instead of a doubled I/O error.
+- Rebuilt `target/release/veyqo`; checked the new TUI in a real PTY at
+  100×30 and 72×20 (tabs, footer fit, quit, alternate-screen restore) and ran
+  fmt, clippy, and the CLI tests.
+
 ### 2026-12-27 — CLI UI and terminal dashboard
 
 - Installed the `tui-design` skill (`pageton/tui-design-skill`) and applied it

@@ -48,7 +48,8 @@ pub fn cmd_init(config_path: &Path, force: bool, theme: &Theme) -> anyhow::Resul
             "veyqo run \"Build a small TODO CLI in Rust\"",
             "plan and run an objective",
         ),
-        ("veyqo tui", "open the live dashboard"),
+        ("veyqo tui", "open the live terminal dashboard"),
+        ("veyqo server start", "open the web dashboard in a browser"),
     ];
     for (command, description) in steps {
         println!(

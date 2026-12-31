@@ -54,6 +54,44 @@ fn span(text: impl Into<String>, tone: Tone, theme: &Theme) -> Span<'static> {
     Span::styled(text.into(), style(tone, theme))
 }
 
+fn tone_color(tone: Tone) -> Color {
+    match tone {
+        Tone::Accent => Color::Cyan,
+        Tone::Success => Color::Green,
+        Tone::Warning => Color::Yellow,
+        Tone::Error => Color::Red,
+        Tone::Base | Tone::Bold | Tone::Muted => Color::Reset,
+    }
+}
+
+/// Style for a highlighted badge: reversed video so it works on dark and
+/// light terminals, with the tone color as the badge background.
+fn badge_style(tone: Tone, theme: &Theme) -> Style {
+    let mut style = Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    if theme.color_enabled() {
+        style = style.fg(tone_color(tone));
+    }
+    style
+}
+
+/// A filled badge with one space of padding on each side.
+fn pill(text: impl Into<String>, tone: Tone, theme: &Theme) -> Span<'static> {
+    Span::styled(format!(" {} ", text.into()), badge_style(tone, theme))
+}
+
+fn border_type(theme: &Theme) -> BorderType {
+    if theme.unicode_enabled() {
+        BorderType::Rounded
+    } else {
+        BorderType::Plain
+    }
+}
+
+fn rule<'a>(width: usize, theme: &Theme) -> Line<'a> {
+    let ch = if theme.unicode_enabled() { "─" } else { "-" };
+    Line::from(span(ch.repeat(width.max(1)), Tone::Muted, theme))
+}
+
 fn body_areas(body: Rect) -> (Rect, Rect) {
     let sidebar_width = (body.width / 3).clamp(24, 34);
     let [sidebar, content] =
@@ -70,18 +108,17 @@ fn content_block<'a>(app: &App, theme: &Theme) -> Block<'a> {
     let mut spans = Vec::new();
     for (index, view) in View::ALL.iter().enumerate() {
         if index > 0 {
-            spans.push(span(" · ", Tone::Muted, theme));
+            spans.push(span(" ", Tone::Base, theme));
         }
-        let active = *view == app.view;
-        let text = format!(" {} ", view.title());
-        if active {
-            spans.push(span(text, Tone::Accent, theme));
+        let label = format!(" {} {} ", index + 1, view.title());
+        if *view == app.view {
+            spans.push(Span::styled(label, badge_style(Tone::Accent, theme)));
         } else {
-            spans.push(span(text, Tone::Muted, theme));
+            spans.push(span(label, Tone::Muted, theme));
         }
     }
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_type(border_type(theme))
         .border_style(style(border_tone, theme))
         .title(Line::from(spans))
         .padding(Padding::horizontal(1))
@@ -144,6 +181,23 @@ pub fn draw(frame: &mut Frame, app: &App, theme: &Theme) {
 }
 
 fn draw_too_small(frame: &mut Frame, area: Rect, theme: &Theme) {
+    let border = if area.width >= 2 && area.height >= 3 {
+        let width = 40u16.min(area.width.saturating_sub(0)).max(1);
+        let height = 7u16.min(area.height);
+        let x = area.x + area.width.saturating_sub(width) / 2;
+        let y = area.y + area.height.saturating_sub(height) / 2;
+        Some(Rect::new(x, y, width, height))
+    } else {
+        None
+    };
+    let Some(modal) = border else {
+        frame.render_widget(
+            Paragraph::new(span("Terminal too small", Tone::Bold, theme))
+                .alignment(ratatui::layout::Alignment::Center),
+            area,
+        );
+        return;
+    };
     let lines = vec![
         Line::from(span("Terminal too small", Tone::Bold, theme)),
         Line::default(),
@@ -158,51 +212,47 @@ fn draw_too_small(frame: &mut Frame, area: Rect, theme: &Theme) {
             theme,
         )),
     ];
+    let block = Block::bordered()
+        .border_type(border_type(theme))
+        .border_style(style(Tone::Muted, theme))
+        .padding(Padding::horizontal(1));
     let paragraph = Paragraph::new(lines)
         .alignment(ratatui::layout::Alignment::Center)
-        .wrap(Wrap { trim: true });
-    frame.render_widget(paragraph, area);
+        .wrap(Wrap { trim: true })
+        .block(block);
+    frame.render_widget(paragraph, modal);
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     let width = area.width as usize;
-    let prefix = " VEYQO · ";
-    let right_plain = if let Some(busy) = &app.busy {
-        format!("● {busy} ")
+    let brand = " VEYQO ";
+    let brand_width = text_width(brand);
+
+    let (right_text, right_tone) = if let Some(busy) = &app.busy {
+        let symbol = if theme.unicode_enabled() { "◐" } else { ">" };
+        (format!("{symbol} {busy}"), Tone::Warning)
     } else if let Some(status) = &app.status {
-        format!("{status} ")
+        (status.clone(), Tone::Base)
     } else {
-        format!("v{} ", app.version)
+        (format!("v{}", app.version), Tone::Muted)
     };
+    let right_plain = truncate(
+        &format!(" {right_text} "),
+        width.saturating_sub(brand_width + 3).max(1),
+    );
     let right_width = text_width(&right_plain);
-    let project_width = width
-        .saturating_sub(text_width(prefix) + right_width + 1)
-        .min(text_width(&app.project_name));
-    let project = truncate(&app.project_name, project_width);
+
+    let available = width.saturating_sub(brand_width + 3 + right_width);
+    let project = truncate(&app.project_name, available);
+    let project_width = text_width(&project);
     let gap = width
-        .saturating_sub(text_width(prefix) + text_width(&project) + right_width)
+        .saturating_sub(brand_width + 2 + project_width + right_width)
         .max(1);
 
-    let mut spans = Vec::new();
-    spans.push(span(" VEYQO", Tone::Accent, theme));
-    spans.push(span(format!(" · {project}"), Tone::Muted, theme));
+    let mut spans = vec![Span::styled(brand, badge_style(Tone::Accent, theme))];
+    spans.push(span(format!("  {project}"), Tone::Bold, theme));
     spans.push(span(" ".repeat(gap), Tone::Base, theme));
-    if let Some(busy) = &app.busy {
-        spans.push(span(
-            format!("● {}", truncate(busy, width.saturating_sub(4))),
-            Tone::Warning,
-            theme,
-        ));
-        spans.push(span(" ", Tone::Base, theme));
-    } else if let Some(status) = &app.status {
-        spans.push(span(
-            format!("{} ", truncate(status, width.saturating_sub(4))),
-            Tone::Base,
-            theme,
-        ));
-    } else {
-        spans.push(span(format!("v{} ", app.version), Tone::Muted, theme));
-    }
+    spans.push(span(right_plain, right_tone, theme));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
@@ -212,10 +262,15 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     } else {
         Tone::Muted
     };
+    let title = if app.runs.is_empty() {
+        " Runs ".to_owned()
+    } else {
+        format!(" Runs · {} ", app.runs.len())
+    };
     let block = Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_type(border_type(theme))
         .border_style(style(border_tone, theme))
-        .title(span(" Runs ", Tone::Bold, theme))
+        .title(span(title, Tone::Bold, theme))
         .padding(Padding::horizontal(1));
 
     if app.runs.is_empty() {
@@ -223,7 +278,18 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
         frame.render_widget(block, area);
         let lines = vec![
             Line::default(),
-            Line::from(span("No runs yet", Tone::Bold, theme)),
+            Line::from(vec![
+                span(
+                    if theme.unicode_enabled() {
+                        "○ "
+                    } else {
+                        "o "
+                    },
+                    Tone::Muted,
+                    theme,
+                ),
+                span("No runs yet", Tone::Bold, theme),
+            ]),
             Line::default(),
             Line::from(span("Start one with:", Tone::Muted, theme)),
             Line::from(span("veyqo run \"…\"", Tone::Accent, theme)),
@@ -234,73 +300,87 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
 
     let width = area.width.saturating_sub(4) as usize;
     let unicode = theme.unicode_enabled();
+    let selected_style = if app.focus == Focus::Runs && theme.color_enabled() {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+    } else {
+        Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+    };
+
     let items: Vec<ListItem> = app
         .runs
         .iter()
         .enumerate()
         .map(|(index, run)| {
             let selected = index == app.selected_run;
-            let marker = if selected {
-                if unicode { "▸ " } else { "> " }
+            let clean_objective = run
+                .objective
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let short_id: String = run.id.to_string().chars().take(8).collect();
+            let mut lines = Vec::new();
+
+            if selected {
+                let marker = if unicode { "▸ " } else { "> " };
+                let symbol = run_symbol(run.status, unicode);
+                let prefix_plain = format!("{marker}{symbol} ");
+                let objective_width = width.saturating_sub(text_width(&prefix_plain));
+                let line1 = format!(
+                    "{prefix_plain}{}",
+                    pad(
+                        &truncate(&clean_objective, objective_width),
+                        objective_width
+                    )
+                );
+                let line2 = pad(
+                    &truncate(&format!("  {} · {short_id}", run.status.as_str()), width),
+                    width,
+                );
+                lines.push(Line::from(vec![Span::styled(line1, selected_style)]));
+                lines.push(Line::from(vec![Span::styled(line2, selected_style)]));
             } else {
-                "  "
-            };
-            let marker_tone = if selected {
-                if app.focus == Focus::Runs {
-                    Tone::Accent
-                } else {
-                    Tone::Bold
-                }
-            } else {
-                Tone::Base
-            };
-            let objective = truncate(
-                &run.objective
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                width.saturating_sub(4),
-            );
-            let title_tone = if selected { Tone::Bold } else { Tone::Base };
-            let mut lines = vec![
-                Line::from(vec![
-                    span(marker, marker_tone, theme),
+                let prefix_plain = format!("  {} ", run_symbol(run.status, unicode));
+                let objective_width = width.saturating_sub(text_width(&prefix_plain));
+                lines.push(Line::from(vec![
+                    span("  ", Tone::Base, theme),
                     span(
                         format!("{} ", run_symbol(run.status, unicode)),
                         run_tone(run.status),
                         theme,
                     ),
-                    span(objective, title_tone, theme),
-                ]),
-                Line::from(vec![
+                    span(
+                        truncate(&clean_objective, objective_width),
+                        Tone::Base,
+                        theme,
+                    ),
+                ]));
+                lines.push(Line::from(vec![
                     span("  ", Tone::Base, theme),
                     span(run.status.as_str(), run_tone(run.status), theme),
                     span(
                         format!(
                             " · {}",
-                            truncate(&run.id.to_string(), width.saturating_sub(12))
+                            truncate(
+                                &short_id,
+                                width.saturating_sub(5 + run.status.as_str().len())
+                            )
                         ),
                         Tone::Muted,
                         theme,
                     ),
-                ]),
-                Line::default(),
-            ];
-            if index + 1 == app.runs.len() {
-                lines.pop();
+                ]));
+            }
+            if index + 1 < app.runs.len() {
+                lines.push(Line::default());
             }
             ListItem::new(lines)
         })
         .collect();
 
     let mut state = ListState::default().with_selected(Some(app.selected_run));
-    let list = List::new(items).block(
-        Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(style(border_tone, theme))
-            .title(span(" Runs ", Tone::Bold, theme))
-            .padding(Padding::horizontal(1)),
-    );
+    let list = List::new(items).block(block);
     frame.render_stateful_widget(list, area, &mut state);
 }
 
@@ -349,7 +429,10 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
             if app.tasks.is_empty() {
                 let lines = vec![
                     Line::default(),
-                    Line::from(span("No tasks in this run yet.", Tone::Muted, theme)),
+                    Line::from(vec![
+                        span(if unicode { "○ " } else { "o " }, Tone::Muted, theme),
+                        span("No tasks in this run yet.", Tone::Muted, theme),
+                    ]),
                 ];
                 frame.render_widget(Paragraph::new(lines).block(block), area);
                 return;
@@ -362,49 +445,182 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
     }
 }
 
+/// Segmented progress bar: completed, failed, waiting, running, and rest.
+fn progress_spans(app: &App, width: usize, theme: &Theme) -> Vec<Span<'static>> {
+    let total = app.tasks.len();
+    let count = |status: TaskStatus| {
+        app.tasks
+            .iter()
+            .filter(|task| task.status == status)
+            .count()
+    };
+    let done = count(TaskStatus::Completed);
+    let pct = if total == 0 { 0 } else { done * 100 / total };
+    let (fill, empty) = if theme.unicode_enabled() {
+        ("█", "░")
+    } else {
+        ("#", "-")
+    };
+
+    let label = pad("Progress", 10);
+    let suffix_plain = format!(" {done}/{total} done · {pct}%");
+    let bar_width = width
+        .saturating_sub(text_width(&label) + text_width(&suffix_plain))
+        .max(4);
+
+    let mut spans = vec![span(label, Tone::Muted, theme)];
+    let segments = [
+        (count(TaskStatus::Completed), Tone::Success),
+        (count(TaskStatus::Failed), Tone::Error),
+        (count(TaskStatus::WaitingForApproval), Tone::Warning),
+        (count(TaskStatus::Running), Tone::Accent),
+        (count(TaskStatus::Retrying), Tone::Warning),
+        (
+            count(TaskStatus::Created) + count(TaskStatus::Queued) + count(TaskStatus::Cancelled),
+            Tone::Base,
+        ),
+    ];
+    let mut used = 0usize;
+    let mut filled = 0usize;
+    for (n, tone) in segments {
+        used += n;
+        let end = if total == 0 {
+            0
+        } else {
+            used * bar_width / total
+        };
+        let cells = end.saturating_sub(filled);
+        if cells > 0 {
+            spans.push(span(fill.repeat(cells), tone, theme));
+            filled = end;
+        }
+    }
+    if filled < bar_width {
+        spans.push(span(empty.repeat(bar_width - filled), Tone::Muted, theme));
+    }
+    spans.push(span(format!(" {done}/{total} done "), Tone::Base, theme));
+    spans.push(span("· ", Tone::Muted, theme));
+    spans.push(span(format!("{pct}%"), Tone::Bold, theme));
+    spans
+}
+
+/// Task status counts as colored chips, wrapped to fit the width.
+fn chip_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
+    let unicode = theme.unicode_enabled();
+    let mut chips: Vec<(String, Tone)> = Vec::new();
+    for status in [
+        TaskStatus::Completed,
+        TaskStatus::Failed,
+        TaskStatus::WaitingForApproval,
+        TaskStatus::Running,
+        TaskStatus::Retrying,
+        TaskStatus::Queued,
+        TaskStatus::Created,
+        TaskStatus::Cancelled,
+    ] {
+        let count = app
+            .tasks
+            .iter()
+            .filter(|task| task.status == status)
+            .count();
+        if count > 0 {
+            chips.push((
+                format!(
+                    "{} {} {}",
+                    task_symbol(status, unicode),
+                    count,
+                    status.as_str()
+                ),
+                task_tone(status),
+            ));
+        }
+    }
+
+    let mut lines = Vec::new();
+    let mut spans: Vec<Span<'a>> = Vec::new();
+    let mut used = 0usize;
+    for (text, tone) in chips {
+        let chip_width = text_width(&text);
+        if !spans.is_empty() && used + 2 + chip_width > width {
+            lines.push(Line::from(std::mem::take(&mut spans)));
+            used = 0;
+        }
+        if !spans.is_empty() {
+            spans.push(span("  ", Tone::Base, theme));
+            used += 2;
+        }
+        spans.push(span(text, tone, theme));
+        used += chip_width;
+    }
+    if !spans.is_empty() {
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
 fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
     let Some(run) = app.selected_run() else {
         return Vec::new();
     };
     let unicode = theme.unicode_enabled();
-    let value_width = width.saturating_sub(11).max(10);
+    let label_width = 10usize;
+    let value_width = width.saturating_sub(label_width).max(8);
     let mut lines: Vec<Line<'a>> = Vec::new();
 
-    let kv = |label: &str, value: Vec<Span<'a>>| {
-        let mut spans = vec![span(pad(label, 10), Tone::Muted, theme)];
+    let kv = |label: &str, value: Vec<Span<'a>>| -> Line<'a> {
+        let mut spans = vec![span(pad(label, label_width), Tone::Muted, theme)];
         spans.extend(value);
         Line::from(spans)
     };
 
+    lines.push(Line::default());
+
+    // Status badge and short run ID.
+    let status_text = format!(
+        "{} {}",
+        run_symbol(run.status, unicode),
+        run.status.as_str()
+    );
+    let short_id: String = run.id.to_string().chars().take(8).collect();
+    lines.push(Line::from(vec![
+        pill(status_text, run_tone(run.status), theme),
+        span("  ", Tone::Base, theme),
+        span("Run ", Tone::Muted, theme),
+        span(short_id, Tone::Bold, theme),
+    ]));
+
+    lines.push(Line::default());
+    for part in wrap(&run.objective, width.max(8)) {
+        lines.push(Line::from(span(part, Tone::Bold, theme)));
+    }
+    lines.push(Line::default());
+
+    if app.tasks.is_empty() {
+        lines.push(Line::from(vec![
+            span(if unicode { "○ " } else { "o " }, Tone::Muted, theme),
+            span("No tasks in this run yet.", Tone::Muted, theme),
+        ]));
+    } else {
+        lines.push(Line::from(progress_spans(app, width, theme)));
+        lines.extend(chip_lines(app, width, theme));
+    }
+
+    lines.push(Line::default());
+    lines.push(rule(width, theme));
+    lines.push(Line::default());
     lines.push(kv(
         "Config",
-        vec![span(app.config_path.clone(), Tone::Muted, theme)],
+        vec![span(
+            truncate(&app.config_path, value_width),
+            Tone::Muted,
+            theme,
+        )],
     ));
     lines.push(kv(
         "Database",
-        vec![span(app.db_path.clone(), Tone::Muted, theme)],
-    ));
-    lines.push(Line::default());
-    lines.push(kv("Run", vec![span(run.id.to_string(), Tone::Base, theme)]));
-    for (index, part) in wrap(&run.objective, value_width).iter().enumerate() {
-        if index == 0 {
-            lines.push(kv("Objective", vec![span(part.clone(), Tone::Bold, theme)]));
-        } else {
-            lines.push(Line::from(vec![
-                span(" ".repeat(10), Tone::Base, theme),
-                span(part.clone(), Tone::Bold, theme),
-            ]));
-        }
-    }
-    lines.push(kv(
-        "Status",
         vec![span(
-            format!(
-                "{} {}",
-                run_symbol(run.status, unicode),
-                run.status.as_str()
-            ),
-            run_tone(run.status),
+            truncate(&app.db_path, value_width),
+            Tone::Muted,
             theme,
         )],
     ));
@@ -412,7 +628,7 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
         "Created",
         vec![span(
             run.created_at.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
-            Tone::Muted,
+            Tone::Base,
             theme,
         )],
     ));
@@ -421,7 +637,7 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
             "Started",
             vec![span(
                 started.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
-                Tone::Muted,
+                Tone::Base,
                 theme,
             )],
         ));
@@ -431,7 +647,7 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
             "Finished",
             vec![span(
                 finished.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
-                Tone::Muted,
+                Tone::Base,
                 theme,
             )],
         ));
@@ -442,52 +658,11 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
                 lines.push(kv("Error", vec![span(part.clone(), Tone::Error, theme)]));
             } else {
                 lines.push(Line::from(vec![
-                    span(" ".repeat(10), Tone::Base, theme),
+                    span(" ".repeat(label_width), Tone::Base, theme),
                     span(part.clone(), Tone::Error, theme),
                 ]));
             }
         }
-    }
-
-    lines.push(Line::default());
-    let count = |status: TaskStatus| {
-        app.tasks
-            .iter()
-            .filter(|task| task.status == status)
-            .count()
-    };
-    let mut parts = vec![format!("{} total", app.tasks.len())];
-    for (status, value) in [
-        (TaskStatus::Completed, count(TaskStatus::Completed)),
-        (TaskStatus::Failed, count(TaskStatus::Failed)),
-        (
-            TaskStatus::WaitingForApproval,
-            count(TaskStatus::WaitingForApproval),
-        ),
-        (TaskStatus::Running, count(TaskStatus::Running)),
-        (TaskStatus::Queued, count(TaskStatus::Queued)),
-        (TaskStatus::Cancelled, count(TaskStatus::Cancelled)),
-    ] {
-        if value > 0 {
-            parts.push(format!("{value} {}", status.as_str()));
-        }
-    }
-    lines.push(kv(
-        "Tasks",
-        vec![span(parts.join(" · "), Tone::Base, theme)],
-    ));
-    lines.push(kv(
-        "Events",
-        vec![span(app.events.len().to_string(), Tone::Base, theme)],
-    ));
-
-    if app.tasks.is_empty() {
-        lines.push(Line::default());
-        lines.push(Line::from(span(
-            "No tasks in this run yet.",
-            Tone::Muted,
-            theme,
-        )));
     }
 
     let waiting: Vec<&Task> = app
@@ -497,25 +672,19 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
         .collect();
     if !waiting.is_empty() {
         lines.push(Line::default());
-        lines.push(Line::from(span("WAITING FOR APPROVAL", Tone::Bold, theme)));
+        lines.push(Line::from(vec![
+            span("! ", Tone::Warning, theme),
+            span("WAITING FOR APPROVAL", Tone::Bold, theme),
+        ]));
         for task in waiting {
-            let wrapped = wrap(&task.title, width.saturating_sub(4).max(10));
-            for (index, part) in wrapped.iter().enumerate() {
-                if index == 0 {
-                    lines.push(Line::from(vec![
-                        span("! ", Tone::Warning, theme),
-                        span(part.clone(), Tone::Bold, theme),
-                    ]));
-                } else {
-                    lines.push(Line::from(vec![
-                        span("  ", Tone::Base, theme),
-                        span(part.clone(), Tone::Bold, theme),
-                    ]));
-                }
+            for part in wrap(&task.title, width.saturating_sub(2).max(8)) {
+                lines.push(Line::from(vec![
+                    span("  ", Tone::Base, theme),
+                    span(part, Tone::Bold, theme),
+                ]));
             }
             lines.push(Line::from(vec![
-                span("  ", Tone::Base, theme),
-                span("Press ", Tone::Muted, theme),
+                span("  Press ", Tone::Muted, theme),
                 span("a", Tone::Accent, theme),
                 span(" to approve, ", Tone::Muted, theme),
                 span("x", Tone::Accent, theme),
@@ -531,7 +700,10 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
         .collect();
     if !unresolved.is_empty() {
         lines.push(Line::default());
-        lines.push(Line::from(span("UNRESOLVED", Tone::Bold, theme)));
+        lines.push(Line::from(vec![
+            span(if unicode { "✗ " } else { "x " }, Tone::Error, theme),
+            span("UNRESOLVED", Tone::Bold, theme),
+        ]));
         for task in unresolved {
             let detail = task.error.as_deref().unwrap_or("no error recorded");
             let tone = if task.status == TaskStatus::Failed {
@@ -539,19 +711,17 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
             } else {
                 Tone::Muted
             };
-            let text = format!("- {}: {}", task.title, detail);
-            for (index, part) in wrap(&text, width.saturating_sub(2).max(10))
+            let symbol = task_symbol(task.status, unicode);
+            let text = format!("{symbol} {}: {detail}", task.title);
+            for (index, part) in wrap(&text, width.saturating_sub(2).max(8))
                 .iter()
                 .enumerate()
             {
-                if index == 0 {
-                    lines.push(Line::from(span(part.clone(), tone, theme)));
-                } else {
-                    lines.push(Line::from(vec![
-                        span("  ", Tone::Base, theme),
-                        span(part.clone(), tone, theme),
-                    ]));
-                }
+                let indent = if index == 0 { "  " } else { "    " };
+                lines.push(Line::from(vec![
+                    span(indent, Tone::Base, theme),
+                    span(part.clone(), tone, theme),
+                ]));
             }
         }
     }
@@ -568,18 +738,39 @@ fn overview_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
 }
 
 fn events_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
-    if app.selected_run().is_none() {
+    if app.selected_run().is_none() || app.events.is_empty() {
         return Vec::new();
     }
-    let mut lines = Vec::with_capacity(app.events.len());
+    let unicode = theme.unicode_enabled();
+    let bullet = if unicode { "●" } else { "*" };
+    let mut lines = Vec::with_capacity(app.events.len() + 2);
+    lines.push(Line::from(span(
+        format!(
+            "{} {}",
+            app.events.len(),
+            if app.events.len() == 1 {
+                "event"
+            } else {
+                "events"
+            }
+        ),
+        Tone::Muted,
+        theme,
+    )));
+    lines.push(Line::default());
+    let kind_width = if width >= 60 { 24 } else { 18 };
     for event in &app.events {
         let time = event.created_at.format("%H:%M:%S").to_string();
-        let kind = pad(&event.kind, 22);
+        let kind = pad(&truncate(&event.kind, kind_width), kind_width);
         let task = event
             .task_id
             .map(|id| id.to_string().chars().take(8).collect::<String>())
             .unwrap_or_default();
-        let prefix_plain = format!("{time} {kind} {task} ");
+        let prefix_plain = if event.task_id.is_some() {
+            format!("{time} {bullet} {kind} {task} ")
+        } else {
+            format!("{time} {bullet} {kind} ")
+        };
         let used = text_width(&prefix_plain);
         let data = event
             .data
@@ -593,6 +784,8 @@ fn events_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
         let mut spans = vec![
             span(time, Tone::Muted, theme),
             span(" ", Tone::Base, theme),
+            span(bullet, event_tone(&event.kind), theme),
+            span(" ", Tone::Base, theme),
             span(kind, event_tone(&event.kind), theme),
             span(" ", Tone::Base, theme),
         ];
@@ -601,15 +794,21 @@ fn events_lines<'a>(app: &App, width: usize, theme: &Theme) -> Vec<Line<'a>> {
             spans.push(span(" ", Tone::Base, theme));
         }
         if !data.is_empty() {
-            spans.push(span(data, Tone::Muted, theme));
+            spans.push(span(data, Tone::Base, theme));
         }
         lines.push(Line::from(spans));
     }
     lines
 }
 
+fn clean(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<ListItem<'a>> {
-    let content_width = width.saturating_sub(4).max(10);
+    let spine = if unicode { "│" } else { "|" };
+    let indent = format!("{spine}   ");
+    let detail_width = width.saturating_sub(4).max(8);
     app.tasks
         .iter()
         .enumerate()
@@ -629,6 +828,7 @@ fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<
             };
             let title_tone = if selected { Tone::Bold } else { Tone::Base };
             let tone = task_tone(task.status);
+
             let mut lines = vec![
                 Line::from(vec![
                     span(marker, marker_tone, theme),
@@ -638,86 +838,54 @@ fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<
                         theme,
                     ),
                     span(
-                        truncate(
-                            &task.title.split_whitespace().collect::<Vec<_>>().join(" "),
-                            width.saturating_sub(5),
-                        ),
+                        truncate(&clean(&task.title), width.saturating_sub(4).max(4)),
                         title_tone,
                         theme,
                     ),
                 ]),
                 Line::from(vec![
-                    span("    ", Tone::Base, theme),
+                    span(indent.clone(), Tone::Muted, theme),
                     span(task.status.as_str(), tone, theme),
                     span(
-                        format!(
-                            " {}",
-                            truncate(
-                                &format!(
-                                    "· priority {} · failed attempts {}",
-                                    task.priority, task.retry_count
-                                ),
-                                content_width.saturating_sub(text_width(task.status.as_str()) + 1),
-                            )
+                        truncate(
+                            &format!(
+                                " · priority {} · failed attempts {}",
+                                task.priority, task.retry_count
+                            ),
+                            detail_width.saturating_sub(task.status.as_str().len()),
                         ),
                         Tone::Muted,
                         theme,
                     ),
                 ]),
             ];
-            if let Some(claim) = &task.agent_reported_result {
+
+            let mut detail = |label: &str, value: &str, value_tone: Tone| {
+                let label_width = text_width(label);
+                let value_width = detail_width.saturating_sub(label_width).max(4);
                 lines.push(Line::from(vec![
-                    span("    Agent claim: ", Tone::Muted, theme),
-                    span(
-                        truncate(
-                            &claim.split_whitespace().collect::<Vec<_>>().join(" "),
-                            content_width.saturating_sub(13),
-                        ),
-                        Tone::Base,
-                        theme,
-                    ),
+                    span(indent.clone(), Tone::Muted, theme),
+                    span(label, Tone::Muted, theme),
+                    span(truncate(&clean(value), value_width), value_tone, theme),
                 ]));
+            };
+
+            if let Some(claim) = &task.agent_reported_result {
+                detail("Agent claim: ", claim, Tone::Base);
             }
             if let Some(observed) = &task.harness_observed_result {
-                lines.push(Line::from(vec![
-                    span("    Observed: ", Tone::Muted, theme),
-                    span(
-                        truncate(
-                            &observed.split_whitespace().collect::<Vec<_>>().join(" "),
-                            content_width.saturating_sub(10),
-                        ),
-                        Tone::Base,
-                        theme,
-                    ),
-                ]));
+                detail("Observed: ", observed, Tone::Base);
             }
             if !task.verification_evidence.is_empty() {
                 let evidence = task.verification_evidence.join(" ; ");
-                lines.push(Line::from(vec![
-                    span("    Evidence: ", Tone::Muted, theme),
-                    span(
-                        truncate(&evidence, content_width.saturating_sub(10)),
-                        Tone::Muted,
-                        theme,
-                    ),
-                ]));
+                detail("Evidence: ", &evidence, Tone::Muted);
             }
             if let Some(error) = &task.error {
-                lines.push(Line::from(vec![
-                    span("    Error: ", Tone::Muted, theme),
-                    span(
-                        truncate(
-                            &error.split_whitespace().collect::<Vec<_>>().join(" "),
-                            content_width.saturating_sub(7),
-                        ),
-                        Tone::Error,
-                        theme,
-                    ),
-                ]));
+                detail("Error: ", error, Tone::Error);
             }
             if task.status == TaskStatus::WaitingForApproval {
                 lines.push(Line::from(vec![
-                    span("    ", Tone::Base, theme),
+                    span(indent.clone(), Tone::Muted, theme),
                     span("Press ", Tone::Muted, theme),
                     span("a", Tone::Accent, theme),
                     span(" to approve or ", Tone::Muted, theme),
@@ -727,6 +895,8 @@ fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<
             }
             if index + 1 < app.tasks.len() {
                 lines.push(Line::default());
+                lines.push(rule(width, theme));
+                lines.push(Line::default());
             }
             ListItem::new(lines)
         })
@@ -734,7 +904,7 @@ fn task_items<'a>(app: &App, width: usize, theme: &Theme, unicode: bool) -> Vec<
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
-    let hints: Vec<(&str, &str)> = if app.confirm.is_some() {
+    let mut hints: Vec<(&str, &str)> = if app.confirm.is_some() {
         vec![("y", "reject"), ("n", "cancel"), ("q", "quit")]
     } else {
         match app.focus {
@@ -769,6 +939,39 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
             },
         }
     };
+    // Drop the least important hints when the terminal is narrow.
+    let width = area.width as usize;
+    let total_width = |hints: &[(&str, &str)]| -> usize {
+        1 + hints
+            .iter()
+            .map(|(key, label)| text_width(key) + 1 + text_width(label) + 2)
+            .sum::<usize>()
+    };
+    let drop_order = |key: &str| -> u8 {
+        match key {
+            "1-3" => 5,
+            "r" => 4,
+            "Tab" => 3,
+            "↑↓" => 2,
+            "a" | "x" => 1,
+            _ => 0,
+        }
+    };
+    while total_width(&hints) > width && hints.len() > 1 {
+        let removable = hints
+            .iter()
+            .enumerate()
+            .filter(|(_, (key, _))| drop_order(key) > 0)
+            .max_by_key(|(_, (key, _))| drop_order(key))
+            .map(|(index, _)| index);
+        match removable {
+            Some(index) => {
+                hints.remove(index);
+            }
+            None => break,
+        }
+    }
+
     let mut spans = vec![span(" ", Tone::Base, theme)];
     for (index, (key, label)) in hints.iter().enumerate() {
         if index > 0 {
@@ -788,11 +991,10 @@ fn draw_confirm(frame: &mut Frame, area: Rect, confirm: &Confirm, theme: &Theme)
         lines.push(Line::from(span(part, Tone::Bold, theme)));
     }
     lines.push(Line::default());
-    lines.push(Line::from(span(
-        "This fails the task and its run.",
-        Tone::Warning,
-        theme,
-    )));
+    lines.push(Line::from(vec![
+        span("! ", Tone::Warning, theme),
+        span("This fails the task and its run.", Tone::Warning, theme),
+    ]));
     lines.push(Line::default());
     lines.push(Line::from(vec![
         span("[y]", Tone::Accent, theme),
@@ -806,7 +1008,7 @@ fn draw_confirm(frame: &mut Frame, area: Rect, confirm: &Confirm, theme: &Theme)
     let modal = Rect::new(x, y, modal_width, modal_height);
     frame.render_widget(Clear, modal);
     let block = Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_type(border_type(theme))
         .border_style(style(Tone::Warning, theme))
         .title(span(" Reject task ", Tone::Bold, theme))
         .padding(Padding::horizontal(1));
@@ -897,6 +1099,9 @@ mod tests {
         assert!(text.contains("Overview"), "screen:\n{text}");
         assert!(text.contains("Tasks"), "screen:\n{text}");
         assert!(text.contains("Events"), "screen:\n{text}");
+        assert!(text.contains("Progress"), "screen:\n{text}");
+        assert!(text.contains("1/2 done"), "screen:\n{text}");
+        assert!(text.contains("50%"), "screen:\n{text}");
     }
 
     #[test]

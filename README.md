@@ -30,8 +30,9 @@ sessions, permissions, approvals, events, and reports.
 - **Lightweight:** Runs on a laptop with hosted model APIs. No GPU or Docker.
 - **Auditable:** Stored state and events show what ran, why, and the evidence
   behind each completed task.
-- **CLI-first:** Use the terminal for everything. Start the optional web
-  dashboard when you need remote control.
+- **CLI-first:** Use the terminal for everything. Open the built-in web
+  dashboard when you want a graphical view, including from a phone on your
+  network.
 
 ## Architecture
 
@@ -72,7 +73,8 @@ cargo build --release
 ./target/release/veyqo doctor        # check config, database, and adapters
 ./target/release/veyqo run "Build a small TODO CLI in Rust"
 ./target/release/veyqo report        # claims, evidence, unresolved items
-./target/release/veyqo tui           # open the live dashboard
+./target/release/veyqo tui           # open the live terminal dashboard
+./target/release/veyqo server start  # open the web dashboard in a browser
 ```
 
 Run state, events, and reports live in `.veyqo/veyqo.db` next to `veyqo.toml`.
@@ -87,6 +89,7 @@ Common commands:
 | `veyqo run [OBJECTIVE] [--file FILE]` | Plan and run an objective |
 | `veyqo status` | Show the latest run at a glance |
 | `veyqo tui` | Open the live terminal dashboard |
+| `veyqo server start/status/stop` | Start, check, or stop the web dashboard server |
 | `veyqo task create/list/inspect` | Manage tasks by hand |
 | `veyqo team list/add` | List or add employees in `veyqo.toml` |
 | `veyqo runs list/inspect/resume` | List, inspect, or continue runs |
@@ -126,6 +129,48 @@ terminal. On a terminal they use a small color palette and symbols; color is
 never the only signal. Set `--no-color`, `NO_COLOR`, or `TERM=dumb` to turn
 color off. `veyqo tui` refuses to start on a non-terminal stdout or with
 `TERM=dumb` and points to `veyqo status`, `veyqo runs list`, and `veyqo report`.
+
+## Web dashboard
+
+`veyqo server start` starts a local web server (default
+`http://127.0.0.1:7331`, from `[server]` in `veyqo.toml`) and prints an access
+token. Open the address in a browser and sign in with the token.
+
+The dashboard works on desktop and phone screens:
+
+- **Runs sidebar:** every stored run with its status and task counts.
+- **Overview:** approvals that need you, a progress bar, task counts, the
+  team, and run details.
+- **Tasks:** each task with its agent claim, harness-observed result,
+  verification evidence, and error.
+- **Events:** the live event timeline, updated over Server-Sent Events.
+- **Report:** the same execution report as `veyqo report`.
+- Start a new run, approve or reject waiting tasks, and cancel unfinished
+  runs. Changes made by the browser show up in the CLI, and the other way
+  around, because both use the same database.
+
+`veyqo server status` checks whether the server answers. `veyqo server stop`
+stops a server started from the same project.
+
+Security defaults:
+
+- The server binds to loopback only, and every API call needs the token.
+  A browser sign-in uses an HttpOnly, SameSite=Strict session cookie that
+  lasts 12 hours. Scripts can send `Authorization: Bearer <token>` instead.
+- Failed sign-in attempts are rate limited, and browser writes from another
+  origin are refused. Provider API keys stay on the host and never reach the
+  browser.
+- Set `VEYQO_SERVER_TOKEN` to choose your own token instead of a random one.
+- To reach the dashboard from another device, set `[server] bind_address`
+  (for example `0.0.0.0`) and `remote_access` to `local` (trusted Wi-Fi) or
+  `private` (VPN or mesh network such as Tailscale). Put the server behind
+  HTTPS for any other network. The server refuses a non-loopback bind while
+  `remote_access = "disabled"`.
+
+The JSON API lives under `/api/v1` (`health`, `auth/session`, `runs`,
+`runs/{id}`, `runs/{id}/cancel`, `runs/{id}/resume`, `tasks`, `employees`,
+`approvals`, `approvals/{task_id}/decision`, `reports/{run_id}`, `events`,
+and `events/stream`).
 
 ## Connect an agent
 
@@ -171,13 +216,14 @@ commands = ["cargo test"]
 
 ## Technology
 
-Rust · Tokio · SQLite · TOML · Clap · reqwest · Ratatui · Crossterm
+Rust · Tokio · SQLite · TOML · Clap · reqwest · Axum · Ratatui · Crossterm
 
 ## Status
 
 Early development. The CLI harness runs end to end: planning, scheduling,
 agent adapters, approvals, retries, verification commands, events, reports,
-and an interactive terminal dashboard. The optional web dashboard is not built
+an interactive terminal dashboard, and a local web dashboard with a JSON API
+and live updates. Hosted HTTPS deployment and multi-user access are not built
 yet.
 
 ## AI Usage

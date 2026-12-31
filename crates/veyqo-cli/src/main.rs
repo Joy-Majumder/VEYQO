@@ -4,6 +4,7 @@ mod commands;
 mod output;
 mod progress;
 mod project;
+mod server;
 mod theme;
 mod tui;
 
@@ -103,6 +104,28 @@ enum Command {
     },
     /// Open the interactive dashboard (needs a terminal).
     Tui,
+    /// Start, check, or stop the web dashboard server.
+    Server {
+        #[command(subcommand)]
+        command: ServerCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServerCommand {
+    /// Start the web dashboard server (stays in the foreground).
+    Start {
+        /// Port to listen on. Default: `server.port` from the config.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Address to bind. Default: `server.bind_address` from the config.
+        #[arg(long)]
+        bind: Option<String>,
+    },
+    /// Check whether the dashboard server answers.
+    Status,
+    /// Stop a dashboard server started from this project.
+    Stop,
 }
 
 #[derive(Subcommand)]
@@ -307,6 +330,21 @@ async fn run(cli: Cli, theme: Theme) -> anyhow::Result<()> {
         Command::Tui => {
             let project = Project::load(&config_path)?;
             commands::cmd_tui(project, theme).await
+        }
+        Command::Server { command } => {
+            let project = Project::load(&config_path)?;
+            match command {
+                ServerCommand::Start { port, bind } => {
+                    server::cmd_server_start(&project, bind, port, &theme).await
+                }
+                ServerCommand::Status => {
+                    if !server::cmd_server_status(&project, &theme).await? {
+                        std::process::exit(1);
+                    }
+                    Ok(())
+                }
+                ServerCommand::Stop => server::cmd_server_stop(&project, &theme).await,
+            }
         }
     }
 }

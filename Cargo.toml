@@ -13,3 +13,9 @@ veyqo-storage = { path = "crates/veyqo-storage" }
 veyqo-models = { path = "crates/veyqo-models" }
 veyqo-agents = { path = "crates/veyqo-agents" }
 veyqo-orchestrator = { path = "crates/veyqo-orchestrator" }
+veyqo-server = { path = "crates/veyqo-server" }
+
+# Stripping the release build breaks proc-macro dylibs on macOS (dyld rejects
+# the link edit data). Keep debug info so `cargo build --release` works.
+[profile.release]
+strip = "none"

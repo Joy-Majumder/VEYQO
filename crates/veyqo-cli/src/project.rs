@@ -21,6 +21,12 @@ impl Project {
     /// Relative paths resolve against the current directory. The database is
     /// stored at `<config dir>/.veyqo/veyqo.db`.
     pub fn load(config_path: &Path) -> anyhow::Result<Self> {
+        if !config_path.is_file() {
+            return Err(anyhow!(
+                "no config file at {}; run `veyqo init` in your project folder first, or pass --config <path>",
+                config_path.display()
+            ));
+        }
         let config = Config::load(config_path)
             .with_context(|| format!("cannot load config {}", config_path.display()))?;
         let absolute = if config_path.is_absolute() {

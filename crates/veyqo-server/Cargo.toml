@@ -1,0 +1,23 @@
+[package]
+name = "veyqo-server"
+description = "Local web dashboard, JSON API, and live event stream for the VEYQO harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+veyqo-core.workspace = true
+veyqo-orchestrator.workspace = true
+veyqo-storage.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

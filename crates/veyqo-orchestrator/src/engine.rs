@@ -106,6 +106,16 @@ impl Harness {
     /// Returns when the run completes, fails, is cancelled, or waits for an
     /// owner approval. Planning errors are recorded on the run and returned.
     pub async fn run_objective(&self, objective: &str) -> Result<RunResult, HarnessError> {
+        let run = self.create_run(objective).await?;
+        self.plan_and_execute(run.id).await
+    }
+
+    /// Create a run for an objective and mark it as started.
+    ///
+    /// The run has no plan yet. Call [`Harness::plan_and_execute`] to plan and
+    /// run it. This split lets a caller (such as the web server) return the
+    /// run ID before the long-running work starts.
+    pub async fn create_run(&self, objective: &str) -> Result<Run, HarnessError> {
         let objective = objective.trim();
         if objective.is_empty() {
             return Err(HarnessError::InvalidInput {
@@ -125,11 +135,25 @@ impl Harness {
         run.transition_to(RunStatus::Running)?;
         self.db.save_run(&run).await?;
         self.event(run.id, "run_started", None, None).await?;
+        Ok(run)
+    }
+
+    /// Plan and execute a run created by [`Harness::create_run`].
+    ///
+    /// A planning error fails the run and is returned.
+    pub async fn plan_and_execute(&self, run_id: RunId) -> Result<RunResult, HarnessError> {
+        let Some(mut run) = self.db.get_run(run_id).await? else {
+            return Err(HarnessError::NotFound {
+                entity: "run",
+                id: run_id.to_string(),
+            });
+        };
+        let objective = run.objective.clone();
 
         let planning = async {
             let employees = self.employees()?;
             let planner = BossPlanner::from_config(&self.config)?;
-            let plan = planner.plan(objective, &employees).await?;
+            let plan = planner.plan(&objective, &employees).await?;
             validate_plan(&plan, &self.config, &employees)?;
             self.persist_plan(run.id, &plan).await
         }

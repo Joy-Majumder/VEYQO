@@ -71,7 +71,12 @@ enable_parallel_execution = false
 commands = []
 
 [server]
+# Web dashboard. Start it with `veyqo server start` (it never starts on its
+# own). Binds to loopback by default.
 enabled = false
 bind_address = "127.0.0.1"
 port = 7331
+# Remote access: "disabled" (loopback only), "local" (trusted network),
+# "private" (VPN or mesh network), or "hosted" (HTTPS deployment).
+# Binding to a non-loopback address requires remote_access to be set.
 remote_access = "disabled"
