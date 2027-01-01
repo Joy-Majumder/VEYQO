@@ -11,6 +11,7 @@ license = "Apache-2.0"
 veyqo-core = { path = "crates/veyqo-core" }
 veyqo-storage = { path = "crates/veyqo-storage" }
 veyqo-models = { path = "crates/veyqo-models" }
+veyqo-tools = { path = "crates/veyqo-tools" }
 veyqo-agents = { path = "crates/veyqo-agents" }
 veyqo-orchestrator = { path = "crates/veyqo-orchestrator" }
 veyqo-server = { path = "crates/veyqo-server" }

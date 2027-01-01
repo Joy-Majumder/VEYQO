@@ -9,6 +9,86 @@ Newest entries are at the top.
 
 ## Done
 
+### 2027-01-01 — Workspace tools and context for model-backed employees
+
+- New `veyqo-tools` crate with controlled, read-only tools for model-backed
+  employees. Built-ins: `read_file` (numbered lines, range, size limit),
+  `list_files` (skips `.git`, `.veyqo`, `node_modules`, `target`),
+  `search_files` (case-insensitive literal search), and Git read tools
+  `git_status`, `git_diff`, `git_log`. Paths reject absolute paths, `..`, and
+  symlink escapes; results are cut at 12,000 characters.
+- MCP bridge over stdio (newline-delimited JSON-RPC 2.0): starts the server,
+  sends `initialize`, `notifications/initialized`, then `tools/list` or
+  `tools/call`, with a 30 second timeout per request and cleanup afterwards.
+  MCP tools are named `mcp__<server>__<tool>`. Tool allowlist supports exact
+  names and prefix patterns (`git_*`, `mcp__docs__*`, `*`).
+- Targeted context assembly: selects workspace files by task keywords, skips
+  large/binary files and ignored folders, and adds short excerpts under a
+  6,000 character budget.
+- Config: new `[tools]` table in `veyqo-core` (`enabled` default false,
+  `allowed`, `max_steps` 1..=32, `context_files` 0..=20, `mcp` servers with
+  `command`, `args`, `enabled`). Validation and config tests added.
+  `config/default.toml` has a commented tools example.
+- `ModelAgent`: new `with_tools` option. When enabled, it adds selected
+  context to the prompt, lists tools in the system prompt, and runs a bounded
+  tool loop where one JSON reply calls one tool. Tool activity is recorded as
+  `[tool]` and `[tool result]` output lines. Tool errors go back to the model;
+  hitting the step limit fails the task. Timeout stays one deadline across
+  all steps. `build_adapter` passes `config.tools` to model adapters.
+- CLI: `veyqo doctor` reports tool settings and fails when an enabled MCP
+  server program is not on `PATH`. Docs: new `docs/tools.md`; configuration,
+  architecture, adapter, roadmap, README, and CHANGELOG updated.
+- Tests: 17 new tests (13 `veyqo-tools`, 1 config, 3 model-agent).
+  `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, `cargo test --workspace` (150 tests), and
+  `node --check apps/web/app.js apps/web/sw.js` pass.
+- Not checked: real MCP servers with a real model (tests use a mock `sh`
+  server and a scripted provider), and the browser dashboard was not touched.
+
+### 2027-01-01 — v1.0 completion: conformance tests, release process, docs, changelog
+
+- Added adapter conformance suites: `crates/veyqo-models/tests/conformance.rs`
+  checks the provider contract (text, model, usage, request contents, HTTP
+  errors to `HarnessError::Model`, provider resolution and env names) for the
+  fake, OpenAI, Anthropic, and Gemini providers;
+  `crates/veyqo-agents/tests/conformance.rs` checks presets, custom adapter
+  overrides, the event order and failed-run contract, and the command, fake,
+  and model agents.
+- Made the `[security]` approval policy flags active: new
+  `SecurityConfig::requires_approval_for` matches task text against the
+  destructive, deployment, and external-network keyword lists. The planner
+  and `veyqo task create` use it so sensitive tasks wait for approval even
+  when the plan does not ask for it. Tested in core, orchestrator, and CLI
+  paths.
+- Release process: new `.github/workflows/release.yml` (tags `v*`; tests,
+  release build, and GitHub release assets for Linux x86_64, macOS arm64, and
+  Windows x86_64) and `docs/release.md` (versioning, checklist, publish,
+  rollback). Added `CHANGELOG.md` for 0.1.0.
+- Public docs completed: `docs/installation.md`, `docs/configuration.md`,
+  `docs/architecture.md`, `docs/troubleshooting.md`, `docs/roadmap.md` with
+  milestone status and post-1.0 items. README gets an install note, a
+  Documentation index, and updated status.
+- Checks: `cargo fmt --all -- --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, `cargo test --workspace` (133 tests), and
+  `node --check apps/web/app.js apps/web/sw.js` pass. Both workflow YAML files
+  parse.
+- Not done: the release tag and GitHub release workflow were not run; the
+  workflow was checked by local YAML parse only.
+
+### 2027-01-01 — Security review of API, sign-in, and approval paths
+
+- Reviewed the server routes, token sign-in, sessions, origin checks, approval
+  and control endpoints, setup routes, and server bind rules. Added
+  `docs/security-review.md` with the checks, fixes, and residual risks.
+- Hardening changes: `POST`/`DELETE /api/v1/auth/session` now run the origin
+  check; the session cookie gets `Secure` when the request came over HTTPS
+  (an `https://` Origin or `X-Forwarded-Proto: https`); every `/api/v1`
+  response gets `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  and `Referrer-Policy: no-referrer`. Remote-access security notes updated.
+- New API test `api_security_headers_and_cookie_origin_checks` covers
+  cross-origin sign-in and sign-out refusal, the HTTPS Secure cookie, and the
+  API response headers.
+
 ### 2027-01-01 — Multi-provider AI APIs, model-backed employees, setup UI
 
 - Model providers now cover native Anthropic (Messages API) and Google Gemini
@@ -329,12 +409,22 @@ Do not add new logo copies in other folders.
 
 ## Next steps (from draft.md section 20 and 21)
 
-Model providers, model-backed employees, the setup UI, provider and adapter
-guides, compatibility policy, and cross-platform CI are done. Remaining v1.0
-items:
+The v1.0 roadmap is complete: model providers, model-backed employees, setup
+UI, provider/adapter guides, compatibility policy, cross-platform CI, security
+review, conformance tests, release workflow, changelog, and the public docs
+set are done. Nothing is tagged or pushed for this batch yet.
 
-1. Security review of the API, sign-in, and approval paths.
-2. Packaging and a release process.
-3. Adapter conformance test suite that runs the same checks for every new
-   provider and agent adapter.
-4. Changelog and versioned release notes.
+Post-1.0 progress: the model-employee tool layer is done (read-only
+filesystem and Git tools, MCP stdio bridge, context assembly, `[tools]`
+config, `veyqo doctor` checks, docs). Remaining work from `docs/roadmap.md`:
+
+1. Write/edit tools and Git write tools with approval gates.
+2. Isolated Git worktrees per concurrent task and integration steps.
+3. OS-level sandboxing for command agents and MCP servers, plus reliable secret
+   redaction in logs and events.
+4. Performance measurements on low-end hardware.
+5. Optional hosted HTTPS deployment with multi-user roles.
+
+Release step when ready: bump the version if needed, move `CHANGELOG.md`
+"Unreleased" entries, tag `v0.1.0`, and push the tag to run the release
+workflow.

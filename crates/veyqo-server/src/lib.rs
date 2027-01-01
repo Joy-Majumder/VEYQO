@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Context;
 use axum::Router;
-use axum::http::StatusCode;
+use axum::extract::Request;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::json;
@@ -195,16 +197,30 @@ impl From<HarnessError> for ApiError {
     }
 }
 
+/// Add no-store and sniffing headers to every API response.
+async fn api_security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    response
+}
+
 /// All routes for the dashboard server.
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let pages = Router::new()
         .route("/", get(web::index))
         .route("/styles.css", get(web::styles))
         .route("/app.js", get(web::script))
         .route("/sw.js", get(web::service_worker))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/favicon.png", get(web::favicon))
-        .route("/icon-256.png", get(web::icon))
+        .route("/icon-256.png", get(web::icon));
+    let api = Router::new()
         .route("/api/v1/health", get(api::health))
         .route(
             "/api/v1/auth/session",
@@ -230,7 +246,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/reports/{run_id}", get(api::get_report))
         .route("/api/v1/events", get(api::list_events))
         .route("/api/v1/events/stream", get(api::event_stream))
-        .with_state(state)
+        .layer(middleware::from_fn(api_security_headers));
+    pages.merge(api).with_state(state)
 }
 
 /// Bind the listener for a server address.

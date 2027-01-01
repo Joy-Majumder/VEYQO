@@ -7,9 +7,11 @@ license.workspace = true
 
 [dependencies]
 async-trait = "0.1"
+serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
 veyqo-core.workspace = true
 veyqo-models.workspace = true
+veyqo-tools.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }

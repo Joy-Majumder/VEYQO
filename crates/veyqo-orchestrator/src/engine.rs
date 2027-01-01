@@ -782,7 +782,14 @@ impl Harness {
             task.acceptance_criteria = spec.acceptance_criteria.clone();
             task.required_capabilities = spec.required_capabilities.clone();
             task.priority = spec.priority;
-            task.requires_approval = spec.requires_approval;
+            let task_text = format!(
+                "{}\n{}\n{}",
+                spec.title,
+                spec.description,
+                spec.acceptance_criteria.join("\n")
+            );
+            task.requires_approval =
+                spec.requires_approval || self.config.security.requires_approval_for(&task_text);
             task.timeout_seconds = Some(self.config.resources.task_timeout_seconds);
             task.max_retries = self.config.resources.max_retries_per_task;
             ids.insert(spec.key.as_str(), task.id);
@@ -1638,6 +1645,44 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn security_policy_gates_sensitive_task_text() {
+        let dir = temp_project("policy");
+        let plan = Plan {
+            summary: "policy plan".to_owned(),
+            tasks: vec![PlanTask {
+                key: "deploy".to_owned(),
+                title: "Deploy the service".to_owned(),
+                description: "Push to production.".to_owned(),
+                acceptance_criteria: Vec::new(),
+                required_capabilities: Vec::new(),
+                depends_on: Vec::new(),
+                priority: 1,
+                requires_approval: false,
+            }],
+        };
+        let first = harness(&config_text(""), &dir).await;
+        let result = first.run_plan("Launch", plan.clone()).await.expect("plan");
+        assert!(matches!(
+            result.outcome,
+            RunOutcome::WaitingForApproval { .. }
+        ));
+        let tasks = first.db().list_tasks(result.run.id).await.expect("tasks");
+        assert!(tasks[0].requires_approval);
+
+        // Turning the policy off lets the same task run without approval.
+        let relaxed = config_text(
+            "[security]\nrequire_approval_for_destructive_commands = false\nrequire_approval_for_deployment = false\nrequire_approval_for_external_network_access = false",
+        );
+        let dir2 = temp_project("policy-off");
+        let harness = harness(&relaxed, &dir2).await;
+        let result = harness.run_plan("Launch", plan).await.expect("plan");
+        assert_eq!(result.outcome, RunOutcome::Completed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     #[tokio::test]

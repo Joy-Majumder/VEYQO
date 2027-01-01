@@ -90,11 +90,16 @@ The browser receives run state, events, and reports over the API only.
 ## Security notes
 
 - Every API call except `GET /api/v1/health` needs the token.
-- Browser sign-in sets an HttpOnly, SameSite=Strict cookie for 12 hours.
+- Browser sign-in sets an HttpOnly, SameSite=Strict cookie for 12 hours. Over
+  HTTPS the cookie also gets the `Secure` attribute.
 - Five failed sign-in attempts lock the address for 30 seconds.
-- Browser writes from another origin are refused.
+- Browser writes from another origin are refused, including sign-in and
+  sign-out.
+- API responses are not cached and carry `nosniff` and `no-referrer` headers.
 - The server security policy blocks scripts from other hosts.
 - Approve, reject, pause, resume, and cancel are written to the event log.
+
+Read [security-review.md](security-review.md) for the API and sign-in review.
 
 ## Stop remote access
 

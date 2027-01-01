@@ -87,6 +87,18 @@ enable_parallel_execution = false
 # A non-zero exit code fails the task. Example: ["cargo test"]
 commands = []
 
+# Controlled tools and context for model-backed employees. Off by default.
+# Built-in tools are read-only and stay inside the workspace.
+# [tools]
+# enabled = false
+# allowed = []          # exact names or prefix patterns; empty means all registered tools
+# max_steps = 8         # 1..=32 model/tool steps per task
+# context_files = 5     # 0..=20 files added to the task prompt
+#
+# [tools.mcp.docs]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]
+
 [server]
 # Web dashboard. Start it with `veyqo server start` (it never starts on its
 # own). Binds to loopback by default.

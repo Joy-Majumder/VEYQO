@@ -281,6 +281,45 @@ pub async fn cmd_doctor(config_path: &Path, theme: &Theme) -> anyhow::Result<boo
         }
     }
 
+    if project.config.tools.enabled {
+        let missing: Vec<&str> = project
+            .config
+            .tools
+            .mcp
+            .iter()
+            .filter(|(_, server)| server.enabled && !program_on_path(&server.command))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if missing.is_empty() {
+            let servers = project
+                .config
+                .tools
+                .mcp
+                .values()
+                .filter(|server| server.enabled)
+                .count();
+            checks.push(Check {
+                level: CheckLevel::Ok,
+                label: "Tools".to_owned(),
+                message: format!(
+                    "enabled ({} allowed pattern(s), {servers} MCP server(s), max {} steps, {} context file(s))",
+                    project.config.tools.allowed.len(),
+                    project.config.tools.max_steps,
+                    project.config.tools.context_files
+                ),
+            });
+        } else {
+            for name in missing {
+                let command = &project.config.tools.mcp[name].command;
+                checks.push(Check {
+                    level: CheckLevel::Fail,
+                    label: format!("Tools MCP {name}"),
+                    message: format!("program {command:?} not found on PATH"),
+                });
+            }
+        }
+    }
+
     let count = project.config.verification.commands.len();
     if count == 0 {
         checks.push(Check {
@@ -548,8 +587,10 @@ pub async fn cmd_task_create(
         }
     };
 
-    let mut task = Task::new(run.id, title, description);
-    task.requires_approval = requires_approval;
+    let mut task = Task::new(run.id, title, description.clone());
+    let task_text = format!("{title}\n{description}");
+    task.requires_approval =
+        requires_approval || project.config.security.requires_approval_for(&task_text);
     if let Some(priority) = priority {
         task.priority = priority;
     }

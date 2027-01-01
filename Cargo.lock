@@ -2899,9 +2899,11 @@ name = "veyqo-agents"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "serde_json",
  "tokio",
  "veyqo-core",
  "veyqo-models",
+ "veyqo-tools",
 ]
 
 [[package]]
@@ -2994,6 +2996,16 @@ dependencies = [
  "chrono",
  "serde_json",
  "sqlx",
+ "tokio",
+ "veyqo-core",
+]
+
+[[package]]
+name = "veyqo-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
  "tokio",
  "veyqo-core",
 ]

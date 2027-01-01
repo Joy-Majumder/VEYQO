@@ -20,6 +20,10 @@ pub const MAX_CONCURRENT_AGENTS: u32 = 32;
 pub const MAX_DELEGATION_DEPTH: u32 = 10;
 /// Largest allowed timeout, in seconds (24 hours).
 pub const MAX_TIMEOUT_SECONDS: u64 = 86_400;
+/// Largest allowed number of model/tool steps for one model-backed task.
+pub const MAX_TOOL_STEPS: u32 = 32;
+/// Largest allowed number of context files for one model-backed task.
+pub const MAX_CONTEXT_FILES: u32 = 20;
 
 /// Top-level project configuration loaded from `veyqo.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +49,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     /// Commands the harness runs to verify task results.
     pub verification: VerificationConfig,
+    /// Controlled tools and context for model-backed employees.
+    pub tools: ToolsConfig,
 }
 
 /// Built-in model provider kinds and aliases.
@@ -84,6 +90,7 @@ impl Config {
         self.resources.validate()?;
         self.server.validate()?;
         self.verification.validate()?;
+        self.tools.validate()?;
 
         for (name, provider) in &self.providers {
             require_text("provider name", name).map_err(HarnessError::Config)?;
@@ -353,6 +360,38 @@ impl SecurityConfig {
     fn validate(&self) -> Result<(), HarnessError> {
         Ok(())
     }
+
+    /// Return true when task text matches the configured approval policy.
+    ///
+    /// This is a conservative keyword guard on the task title, description,
+    /// and acceptance criteria. It is not a command sandbox. A plan or manual
+    /// task can always require approval directly, and policies can be turned
+    /// off in `[security]`.
+    pub fn requires_approval_for(&self, text: &str) -> bool {
+        let lower = text.to_ascii_lowercase();
+        let any = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+        (self.require_approval_for_destructive_commands
+            && any(&[
+                "rm -rf",
+                "delete",
+                "drop table",
+                "wipe",
+                "destroy",
+                "git reset --hard",
+                "force push",
+            ]))
+            || (self.require_approval_for_deployment
+                && any(&["deploy", "production", "publish package", "release to"]))
+            || (self.require_approval_for_external_network_access
+                && any(&[
+                    "curl ",
+                    "wget ",
+                    "http://",
+                    "https://",
+                    "external network",
+                    "send email",
+                ]))
+    }
 }
 
 /// Resource limits.
@@ -585,6 +624,91 @@ impl AdapterConfig {
     }
 }
 
+/// Controlled tools and context for model-backed employees.
+///
+/// Tools are off by default. `allowed` is a list of exact tool names or
+/// prefix patterns such as `mcp__docs__*` or `*`. An empty list means every
+/// registered tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolsConfig {
+    /// Enable workspace tools for model-backed employees.
+    pub enabled: bool,
+    /// Allowed tool names or prefix patterns. Empty means all registered tools.
+    pub allowed: Vec<String>,
+    /// Maximum model/tool steps for one task.
+    pub max_steps: u32,
+    /// Number of relevant workspace files to add to the task context. Zero turns context off.
+    pub context_files: u32,
+    /// MCP servers, keyed by server name.
+    pub mcp: BTreeMap<String, McpServerConfig>,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allowed: Vec::new(),
+            max_steps: 8,
+            context_files: 5,
+            mcp: BTreeMap::new(),
+        }
+    }
+}
+
+impl ToolsConfig {
+    fn validate(&self) -> Result<(), HarnessError> {
+        for (index, name) in self.allowed.iter().enumerate() {
+            require_text(&format!("tools.allowed[{index}]"), name).map_err(HarnessError::Config)?;
+        }
+        if !(1..=MAX_TOOL_STEPS).contains(&self.max_steps) {
+            return Err(HarnessError::Config(format!(
+                "tools.max_steps must be between 1 and {MAX_TOOL_STEPS}"
+            )));
+        }
+        if self.context_files > MAX_CONTEXT_FILES {
+            return Err(HarnessError::Config(format!(
+                "tools.context_files must be at most {MAX_CONTEXT_FILES}"
+            )));
+        }
+        for (name, server) in &self.mcp {
+            require_text("MCP server name", name).map_err(HarnessError::Config)?;
+            server.validate(name)?;
+        }
+        Ok(())
+    }
+}
+
+/// One MCP server that model-backed employees can use as a tool source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpServerConfig {
+    /// Program to start, such as `npx` or `node`.
+    pub command: String,
+    /// Arguments passed to the program.
+    pub args: Vec<String>,
+    /// Whether this server is active.
+    pub enabled: bool,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            args: Vec::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl McpServerConfig {
+    fn validate(&self, name: &str) -> Result<(), HarnessError> {
+        require_text(&format!("tools.mcp.{name}.command"), &self.command)
+            .map_err(HarnessError::Config)?;
+        Ok(())
+    }
+}
+
 /// Harness-run verification commands.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -812,6 +936,74 @@ commands = ["cargo test"]
         assert_eq!(adapter.command, "my-agent");
         assert_eq!(adapter.args, vec!["run", "{prompt}"]);
         assert_eq!(config.verification.commands, vec!["cargo test"]);
+    }
+
+    #[test]
+    fn tools_config_defaults_parse_and_validate() {
+        let defaults = Config::default().tools;
+        assert!(!defaults.enabled);
+        assert!(defaults.allowed.is_empty());
+        assert_eq!(defaults.max_steps, 8);
+        assert_eq!(defaults.context_files, 5);
+        assert!(defaults.mcp.is_empty());
+
+        let config = Config::from_toml_str(
+            r#"
+[tools]
+enabled = true
+allowed = ["read_file", "mcp__docs__*"]
+max_steps = 4
+context_files = 3
+
+[tools.mcp.docs]
+command = "node"
+args = ["server.js"]
+"#,
+        )
+        .expect("tools config");
+        assert!(config.tools.enabled);
+        assert_eq!(config.tools.allowed, vec!["read_file", "mcp__docs__*"]);
+        assert_eq!(config.tools.mcp["docs"].command, "node");
+        assert_eq!(config.tools.mcp["docs"].args, vec!["server.js"]);
+        assert!(config.tools.mcp["docs"].enabled);
+
+        let bad_steps = Config::from_toml_str("[tools]\nmax_steps = 0\n");
+        assert!(bad_steps.is_err());
+        let bad_files = Config::from_toml_str("[tools]\ncontext_files = 21\n");
+        assert!(bad_files.is_err());
+        let bad_server = Config::from_toml_str("[tools.mcp.docs]\ncommand = \"\"\n");
+        assert!(bad_server.is_err());
+    }
+
+    #[test]
+    fn security_policy_flags_gate_sensitive_task_text() {
+        let config = Config::default();
+        assert!(!config.security.requires_approval_for("Write unit tests"));
+        assert!(
+            config
+                .security
+                .requires_approval_for("Deploy the service to production")
+        );
+        assert!(
+            config
+                .security
+                .requires_approval_for("Delete old log files")
+        );
+        assert!(
+            config
+                .security
+                .requires_approval_for("Fetch https://example.test/data")
+        );
+
+        let relaxed = Config::from_toml_str(
+            "[security]\nrequire_approval_for_destructive_commands = false\nrequire_approval_for_deployment = false\nrequire_approval_for_external_network_access = false\n",
+        )
+        .expect("config");
+        assert!(
+            !relaxed
+                .security
+                .requires_approval_for("Deploy and delete everything")
+        );
     }
 
     #[test]

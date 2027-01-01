@@ -11,8 +11,9 @@ pub mod status;
 pub mod task;
 
 pub use config::{
-    AdapterConfig, BossConfig, Config, EmployeeConfig, ProjectConfig, ProviderConfig, RemoteAccess,
-    ResourceConfig, SecurityConfig, ServerConfig, VerificationConfig, WorkforceConfig,
+    AdapterConfig, BossConfig, Config, EmployeeConfig, McpServerConfig, ProjectConfig,
+    ProviderConfig, RemoteAccess, ResourceConfig, SecurityConfig, ServerConfig, ToolsConfig,
+    VerificationConfig, WorkforceConfig,
 };
 pub use employee::{Availability, Employee};
 pub use error::HarnessError;

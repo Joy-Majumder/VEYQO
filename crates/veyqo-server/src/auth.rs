@@ -186,11 +186,29 @@ pub(crate) struct LoginRequest {
     token: String,
 }
 
+/// Return true when the request reached us over HTTPS, directly or through a
+/// reverse proxy.
+fn request_is_https(headers: &HeaderMap) -> bool {
+    let forwarded = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"));
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("https://"));
+    forwarded || origin
+}
+
 /// Sign in with the server token and start a browser session.
 pub(crate) async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    check_origin(&headers)?;
+    let is_https = request_is_https(&headers);
     let mut sessions = state.sessions();
     if sessions.is_locked() {
         return Err(ApiError::new(
@@ -214,8 +232,9 @@ pub(crate) async fn login(
     let (session_id, expires_at) = sessions.create();
     drop(sessions);
 
+    let secure = if is_https { "; Secure" } else { "" };
     let cookie = format!(
-        "{SESSION_COOKIE}={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+        "{SESSION_COOKIE}={session_id}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{secure}",
         SESSION_HOURS * 3600
     );
     let header_value = HeaderValue::from_str(&cookie)
@@ -237,14 +256,23 @@ pub(crate) async fn session_info(
 }
 
 /// Sign out: revoke the cookie session and clear the cookie.
-pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    check_origin(&headers)?;
     if let Some(session_id) = cookie(&headers, SESSION_COOKIE) {
         state.sessions().revoke(&session_id);
     }
-    let clear = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+    let secure = if request_is_https(&headers) {
+        "; Secure"
+    } else {
+        ""
+    };
+    let clear = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}");
     let mut response = Json(json!({ "ok": true })).into_response();
     if let Ok(value) = HeaderValue::from_str(&clear) {
         response.headers_mut().insert(header::SET_COOKIE, value);
     }
-    response
+    Ok(response)
 }

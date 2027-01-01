@@ -21,6 +21,9 @@ sessions, permissions, approvals, events, and reports.
 
 - **Agent-neutral:** Connect coding agents, custom agents, and model workflows
   through adapters.
+- **Controlled workspace tools:** Model-backed employees can read files,
+  inspect Git state, use allowlisted MCP tools, and receive targeted context
+  when `[tools]` is enabled. Tools are off by default.
 - **Verified results:** Separate what the harness observed from what an agent
   claims.
 - **Policy-enforced autonomy:** The Boss plans freely; the harness enforces
@@ -66,6 +69,10 @@ tasks to employees by capability and policy. VEYQO runs the agents, records
 events, verifies results, and pauses gated actions for your decision.
 
 ## Quick start
+
+Install with Cargo (`cargo install --path crates/veyqo-cli --locked`), build
+from source, or download a release archive. Read
+[docs/installation.md](docs/installation.md) for the full guide.
 
 ```bash
 cargo build --release
@@ -249,6 +256,12 @@ provider = "anthropic"
 model = "claude-sonnet-4"
 ```
 
+Model-backed employees can use controlled workspace tools when
+`[tools] enabled = true`: read files, list and search the workspace, inspect
+Git state, and call allowlisted MCP server tools. VEYQO also adds selected
+file excerpts to the task prompt. Tools are off by default. Read
+[docs/tools.md](docs/tools.md) for the tool list, MCP setup, and limits.
+
 Check a provider setup with `veyqo doctor`, `veyqo model list`, and
 `veyqo model test`. Read [docs/model-providers.md](docs/model-providers.md)
 for the provider guide and [docs/agent-adapters.md](docs/agent-adapters.md)
@@ -262,17 +275,36 @@ after a task succeeds; a non-zero exit fails the task.
 commands = ["cargo test"]
 ```
 
+## Documentation
+
+- [Installation](docs/installation.md)
+- [Configuration reference](docs/configuration.md)
+- [Workspace tools and context](docs/tools.md)
+- [Architecture overview](docs/architecture.md)
+- [Model providers](docs/model-providers.md)
+- [Agent adapters](docs/agent-adapters.md)
+- [Remote access](docs/remote-access.md)
+- [Security review](docs/security-review.md)
+- [Compatibility policy](docs/compatibility.md)
+- [Release process](docs/release.md)
+- [Roadmap and status](docs/roadmap.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Changelog](CHANGELOG.md)
+
 ## Technology
 
 Rust · Tokio · SQLite · TOML · Clap · reqwest · Axum · Ratatui · Crossterm
 
 ## Status
 
-Early development. The CLI harness runs end to end: planning, scheduling,
-agent adapters, model providers, model-backed employees, approvals, retries,
+The v1.0 platform milestones are in place: the CLI harness, model providers,
+agent adapters, model-backed employees, approvals and policy checks, retries,
 verification commands, events, reports, an interactive terminal dashboard,
-and a local web dashboard with a setup view, a JSON API, and live updates.
-Hosted HTTPS deployment and multi-user access are not built yet.
+a local-first web dashboard with a setup view and live updates, adapter
+conformance tests, cross-platform CI, security hardening, a release process,
+and public docs. Hosted HTTPS deployment, multi-user access, a built-in tool
+and MCP layer, and isolated Git worktrees are not built yet. Read
+[docs/roadmap.md](docs/roadmap.md) for the milestone status.
 
 ## AI Usage
 
@@ -290,7 +322,9 @@ Apache-2.0. See [LICENSE](LICENSE).
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 Report security issues as described in [SECURITY.md](SECURITY.md), and follow
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Read
-[docs/compatibility.md](docs/compatibility.md) for the compatibility policy.
+[docs/compatibility.md](docs/compatibility.md) for the compatibility policy,
+[docs/release.md](docs/release.md) for the release process, and
+[CHANGELOG.md](CHANGELOG.md) for release notes.
 
 <div align="center">
 

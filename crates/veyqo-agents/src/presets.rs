@@ -199,7 +199,9 @@ pub fn build_adapter(name: &str, config: &Config) -> Result<Arc<dyn AgentAdapter
                 api_key_env.as_deref(),
                 &config.providers,
             )?;
-            Ok(Arc::new(ModelAgent::new(name, Arc::from(provider), model)))
+            Ok(Arc::new(
+                ModelAgent::new(name, Arc::from(provider), model).with_tools(config.tools.clone()),
+            ))
         }
     }
 }

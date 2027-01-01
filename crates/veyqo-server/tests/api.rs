@@ -942,6 +942,92 @@ async fn setup_reports_planner_providers_and_tests_the_model() {
 }
 
 #[tokio::test]
+async fn api_security_headers_and_cookie_origin_checks() {
+    let (dir, state) = setup("security").await;
+
+    // API responses cannot be cached and are not sniffed.
+    let (status, headers, _) =
+        send(&state, request(Method::GET, "/api/v1/health", &[], None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|value| value.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        headers
+            .get("referrer-policy")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-referrer")
+    );
+
+    // Cross-origin sign-in is refused and sets no cookie.
+    let (status, headers, _) = send(
+        &state,
+        request(
+            Method::POST,
+            "/api/v1/auth/session",
+            &[
+                ("origin", "http://evil.example"),
+                ("host", "127.0.0.1:7331"),
+            ],
+            Some(json!({ "token": TOKEN })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(headers.get("set-cookie").is_none());
+
+    // Same-origin sign-in over HTTPS sets a Secure cookie.
+    let (status, headers, _) = send(
+        &state,
+        request(
+            Method::POST,
+            "/api/v1/auth/session",
+            &[
+                ("origin", "https://127.0.0.1:7331"),
+                ("host", "127.0.0.1:7331"),
+            ],
+            Some(json!({ "token": TOKEN })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie = headers
+        .get("set-cookie")
+        .and_then(|value| value.to_str().ok())
+        .expect("set-cookie");
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Strict"));
+    assert!(cookie.contains("Secure"));
+
+    // Logout from another origin is refused.
+    let (status, _, _) = send(
+        &state,
+        request(
+            Method::DELETE,
+            "/api/v1/auth/session",
+            &[
+                ("origin", "http://evil.example"),
+                ("host", "127.0.0.1:7331"),
+            ],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn serves_dashboard_assets() {
     let (dir, state) = setup("assets").await;
     let (status, headers, body) = send(&state, request(Method::GET, "/", &[], None)).await;

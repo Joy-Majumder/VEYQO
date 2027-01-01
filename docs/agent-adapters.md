@@ -72,7 +72,13 @@ Provider kinds and key variables are described in
 - sends the task prompt to the provider with a short system instruction;
 - emits the reply as standard output lines, up to 500 lines;
 - fails the task on a provider error, timeout, or stop request;
-- has no tools and does not read or write files.
+- has no tools by default and does not read or write files.
+
+With `[tools] enabled = true`, a model agent also gets selected workspace
+context and can use allowlisted read-only filesystem and Git tools plus MCP
+server tools. It calls one tool per model reply until it returns a final
+answer or reaches `tools.max_steps`. Command agents are not affected. Read
+[tools.md](tools.md) for the tool list and setup.
 
 Use a model agent for research, writing, review, or planning tasks. Use a
 command agent when the task must change files or run commands.
